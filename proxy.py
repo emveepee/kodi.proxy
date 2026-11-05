@@ -586,19 +586,40 @@ def Addon_init(self, id=None):
         except:
             log("WARNING: Failed to parse PO File: {}".format(po_path))
 
-    settings_json_path = os.path.join(self._info['profile'], 'settings.json')
     if os.path.exists(settings_json_path):
         try:
-            with open(os.path.join(self._info['profile'], 'settings.json'), 'rb') as f:
+            with open(settings_json_path, 'rb') as f:
                 self._settings.update(json.load(f))
-        except:
-            print("Failed to loat settings.json")
+        except Exception as e:
+            # never print to stdout: in JSON mode stdout is the response the client parses
+            log("WARNING: Failed to load {}: {}".format(settings_json_path, e))
 
-    if not os.path.exists(self._info['profile']):
-        os.makedirs(self._info['profile'])
+    _save_settings(self)
 
-    with open(os.path.join(self._info['profile'], 'settings.json'), 'w', encoding='utf-8') as f:
-        json.dump(self._settings, f, indent=4, separators=(',', ': '), sort_keys=True, ensure_ascii=False)
+def _save_settings(addon):
+    # atomic write (unique temp file + os.replace) so concurrent proxy processes, eg a client running
+    # several listings at once, never read a half-written settings.json
+    if not os.path.exists(addon._info['profile']):
+        os.makedirs(addon._info['profile'], exist_ok=True)
+
+    path = os.path.join(addon._info['profile'], 'settings.json')
+    tmp = '{}.{}.{}.tmp'.format(path, os.getpid(), threading.get_ident())
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(addon._settings, f, indent=4, separators=(',', ': '), sort_keys=True, ensure_ascii=False)
+
+    # Windows refuses to replace a file another process has open; retry briefly
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+
+    log("WARNING: Failed to save {}".format(path))
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
 
 def Addon_getLocalizedString(self, id):
     return self._strings.get(id, '')
@@ -613,14 +634,7 @@ def Addon_getSetting(self, id):
 
 def Addon_setSetting(self, id, value):
     self._settings[str(id)] = str(value)
-
-    if not os.path.exists(self._info['profile']):
-        os.makedirs(self._info['profile'])
-
-    time.sleep(0.01)
-
-    with open(os.path.join(self._info['profile'], 'settings.json'), 'w', encoding='utf-8') as f:
-        json.dump(self._settings, f, indent=4, separators=(',', ': '), sort_keys=True, ensure_ascii=False)
+    _save_settings(self)
 
 def Addon_getAddonInfo(self, id):
     return self._info.get(id, "")
