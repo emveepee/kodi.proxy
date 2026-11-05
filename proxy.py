@@ -465,6 +465,14 @@ def translatePath(path):
 
 def getCondVisibility(condition):
     log("Get visibility condition: {}".format(condition))
+    # The downstream client (yauiclient) is an Android L1 Widevine device, so report
+    # System.Platform.Android = True (drives slyguy's IS_ANDROID). Notably Paramount+
+    # mints its Irdeto license session-token as 'androidphone' vs 'desktop' based on this
+    # (api.py: "desktop doesnt work on Android"); reporting Android makes the minted
+    # license_url + ls_session match the device that actually decrypts, clearing Irdeto's
+    # "platform status (noVerification)" license rejection.
+    if condition and 'system.platform.android' in condition.lower():
+        return True
     return False
 
 def getLanguage(format):
