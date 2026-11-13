@@ -962,6 +962,85 @@ def _art_session_addon():
 
 
 ## xbmcplugin ##
+KODI_MARKUP = re.compile(r'\[/?(?:B|I|LIGHT|UPPERCASE|LOWERCASE|CAPITALIZE|COLOR\b[^]]*)]', re.I)
+
+
+def _strip_markup(text):
+    """Drop Kodi's own markup ("[B]Collection: ...[/B]") from text meant for a JSON client."""
+    if not isinstance(text, str):
+        return text
+    return KODI_MARKUP.sub('', text).replace('[CR]', '\n')
+
+
+def _is_playable(url, is_folder, data):
+    """Whether a row plays directly.
+
+    slyguy marks its playable paths with _play=1, but that is its own convention. Kodi's own is
+    the IsPlayable property, which every other addon sets - without reading it, every episode an
+    addon listed looked neither playable nor a folder, and a client with nothing to do with such
+    a row (NextPVR skips them) showed an empty list.
+    """
+    if '_play=1' in url:
+        return True
+
+    for key, value in dict(data.get('property', {})).items():
+        if key.lower() == 'isplayable':
+            return str(value).strip().lower() == 'true'
+
+    return False
+
+
+def _json_info(info):
+    # the label was always cleaned, info.title never was - and a client that prefers the title
+    # (NextPVR does) showed the raw markup instead
+    return {key: _strip_markup(value) for key, value in dict(info).items()}
+
+
+def _json_art(art):
+    # Kodi allows "url|header=value" on art paths (slyguy appends a user-agent to
+    # every image). A plain HTTP image loader treats the whole string as the URL and
+    # fails, so hand the client just the URL.
+    cleaned = {}
+    for key, value in dict(art or {}).items():
+        if not value:
+            continue
+
+        if isinstance(value, str):
+            # "resource://<addon id>/<path>" is Kodi's own VFS: an image inside an installed
+            # resource addon. A JSON client cannot fetch that scheme, so hand it the file.
+            if value.lower().startswith('resource://'):
+                parts = value[len('resource://'):].split('/')
+                local = os.path.join(addons_dir, parts[0], 'resources', *parts[1:])
+                if not os.path.exists(local):
+                    continue
+                value = local
+
+            # bare "DefaultFolder.png" and friends are skin built-ins that only exist inside Kodi
+            elif '/' not in value and '\\' not in value and value.lower().startswith('default'):
+                continue
+
+        if isinstance(value, str) and value.lower().startswith(('http', 'plugin')):
+            value = value.split('|')[0]
+            # an image "proxy.py art" has already fetched is handed back as a local file, so a
+            # client that cannot fetch these urls itself only has to go remote once per image
+            if value.lower().startswith('http'):
+                value = _ART_CACHED.get(value) or value
+        cleaned[key] = value
+    return cleaned
+
+
+class _ArtCacheLookup(dict):
+    """url -> local file, for art already in the cache. Misses are remembered as None."""
+
+    def get(self, url, default=None):
+        if url not in self:
+            local = art_cache_path(url)
+            self[url] = local if os.path.exists(local) else None
+        return dict.get(self, url) or default
+
+
+_ART_CACHED = _ArtCacheLookup()
+
 def _init_data():
     return {'items': [], 'sort': [], 'content': '', 'category': ''}
 
@@ -1004,18 +1083,14 @@ def endOfDirectory(handle, succeeded=True, updateListing=False, cacheToDisc=True
             li = item[1]
             is_folder = item[2] if len(item) > 2 else False
 
-            label = li.getLabel() or ''
-            for tag in ('B', 'COLOR'):
-                label = re.sub(r'\[/?{}.*?]'.format(tag), '', label)
-
             data = getattr(li, '_data', {})
             rows.append({
-                'label': label.strip(),
+                'label': _strip_markup(li.getLabel() or '').strip(),
                 'url': url,
                 'is_folder': bool(is_folder),
-                'is_playable': '_play=1' in url,
-                'art': dict(data.get('art', {})),
-                'info': {k: dict(v) for k, v in dict(data.get('info', {})).items()},
+                'is_playable': _is_playable(url, is_folder, data),
+                'art': _json_art(data.get('art')),
+                'info': {k: _json_info(v) for k, v in dict(data.get('info', {})).items()},
             })
 
         print(json.dumps(rows, ensure_ascii=False))
