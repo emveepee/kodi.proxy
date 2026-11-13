@@ -331,8 +331,13 @@ def run(url=None, module='default'):
     addon_id = split.netloc or os.path.basename(os.getcwd())
 
     addon_path = os.path.join(addons_dir, addon_id)
-    fragment = quote_plus(split.fragment, ':&=') if split.fragment else ''
-    query = quote_plus(split.query, ':&=') if split.query else ''
+    # Quote what a hand-typed plugin url may contain raw (spaces and the like) but keep '%' and
+    # '+' safe: the query handed to us is already encoded - Kodi passes it to the addon verbatim -
+    # and re-escaping those two turns "name=New+To+Paramount%2B" into something no addon can
+    # decode back. That double-encoding silently emptied lists and broke any url passed as a param.
+    SAFE = ':&=%+'
+    fragment = quote_plus(split.fragment, SAFE) if split.fragment else ''
+    query = quote_plus(split.query, SAFE) if split.query else ''
     filename = module + '.py'
     file_path = os.path.join(addon_path, filename)
 
