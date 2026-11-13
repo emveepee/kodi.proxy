@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 import re
 import zipfile
 import configparser
+import hashlib
+from multiprocessing.pool import ThreadPool
 import threading
 import ssl
 import urllib.request
@@ -38,6 +40,8 @@ SETTINGS = {
     'interactive': None,
     'addons_url': 'https://slyguy.uk/.repo/addons.json.gz',
     'debug': 0,
+    # seconds a JSON listing may spend pre-fetching its artwork (0 disables it)
+    'art_prefetch': 3,
 }
 
 config = configparser.RawConfigParser(defaults=SETTINGS)
@@ -830,6 +834,133 @@ xbmcgui.Window.setProperty = Window_setProperty
 xbmcgui.Window.clearProperty = Window_clearProperty
 xbmcgui.Window.save = Window_save
 
+def fetch_art(url, addon_id=None):
+    """Download one art image and print the local file path it was cached to.
+
+    Some services answer 406 Not Acceptable to a plain http client on any image not already
+    in their CDN edge cache (Paramount+ does), while serving the addon's own session fine.
+    A JSON client that cannot fetch the art itself can shell out to this instead, which
+    fetches it the way Kodi would - through the addon http stack, with whatever headers the
+    addon attached to the art path.
+    """
+    bare, _, header_blob = url.partition('|')
+    headers = dict(parse_qsl(header_blob)) if header_blob else {}
+
+    local_path = art_cache_path(bare)
+    art_cache = os.path.dirname(local_path)
+    if not os.path.exists(art_cache):
+        os.makedirs(art_cache)
+
+    if os.path.exists(local_path) and os.path.getsize(local_path) > 0:
+        print(local_path)
+        return
+
+    addon_id = addon_id or _art_session_addon()
+    if not addon_id:
+        raise ProxyException('No addon available to fetch art with')
+
+    addon_path = os.path.join(addons_dir, addon_id)
+    _opath, _ocwd = sys.path[:], os.getcwd()
+    try:
+        load_dependencies(addon_id, install_missing=True)
+        sys.path.insert(0, addon_path)
+        os.chdir(addon_path)
+        sys.argv = ['plugin://{}/'.format(addon_id), 1, '', 'resume:false']
+
+        from slyguy.session import Session
+        resp = Session(headers=headers).get(bare, timeout=30)
+        if not resp.ok:
+            raise ProxyException('Art fetch returned {} for {}'.format(resp.status_code, bare))
+
+        with open(local_path, 'wb') as f:
+            f.write(resp.content)
+    finally:
+        sys.path = _opath
+        os.chdir(_ocwd)
+
+    print(local_path)
+
+
+def art_cache_path(url):
+    """The file fetch_art caches the given art url to (whether or not it exists yet)."""
+    bare = url.split('|')[0]
+    extension = os.path.splitext(urlsplit(bare).path)[1]
+    if not extension or len(extension) > 5:
+        extension = '.img'
+    return os.path.join(SETTINGS['userdata'], 'art_cache',
+                        hashlib.sha1(bare.encode('utf-8')).hexdigest() + extension)
+
+
+def prefetch_art(urls, budget):
+    """Fetch the art urls that aren't cached yet, in parallel, giving up after budget seconds.
+
+    Called while a listing is still inside its addon's context, so the addon's own http session
+    is available - which matters because some CDNs refuse other clients (see fetch_art). One
+    process fetching the whole listing is far cheaper than the client shelling out per image,
+    and whatever does not make the budget simply stays a remote url for the client to handle.
+    """
+    urls = [url for url in urls if not os.path.exists(art_cache_path(url))]
+    if not urls:
+        return
+
+    try:
+        # Only addons with a slyguy session prefetch. Their CDNs (Paramount's) refuse the client's
+        # own http stack, so fetching here is the only way the art arrives at all. For everything
+        # else the client fetches images itself, in parallel with rendering - doing it here would
+        # just move that cost into the listing and delay the first paint.
+        from slyguy.session import Session
+    except ImportError:
+        return
+
+    session = Session()
+
+    def fetch_one(url):
+        return session.get(url, timeout=20).content
+
+    art_cache = os.path.join(SETTINGS['userdata'], 'art_cache')
+    if not os.path.exists(art_cache):
+        os.makedirs(art_cache)
+
+    deadline = time.time() + budget
+
+    def fetch(url):
+        if time.time() > deadline:
+            return
+        try:
+            content = fetch_one(url)
+            if content:
+                local_path = art_cache_path(url)
+                with open(local_path + '.part', 'wb') as f:
+                    f.write(content)
+                os.replace(local_path + '.part', local_path)
+        except Exception as e:
+            log('art prefetch failed for {}: {}'.format(url, e))
+
+    pool = ThreadPool(8)
+    try:
+        pool.map(fetch, remove_duplicates(urls))
+    finally:
+        pool.close()
+
+
+def remove_duplicates(values):
+    seen = set()
+    return [v for v in values if not (v in seen or seen.add(v))]
+
+
+def _art_session_addon():
+    """An installed addon whose http session can be used to fetch art (any slyguy plugin)."""
+    for addon_id in sorted(os.listdir(addons_dir)):
+        addon_xml = os.path.join(addons_dir, addon_id, 'addon.xml')
+        if not os.path.exists(addon_xml):
+            continue
+        with open(addon_xml, encoding='utf-8', errors='replace') as f:
+            xml = f.read()
+        if 'script.module.slyguy' in xml and 'xbmc.python.pluginsource' in xml:
+            return addon_id
+    return None
+
+
 ## xbmcplugin ##
 def _init_data():
     return {'items': [], 'sort': [], 'content': '', 'category': ''}
@@ -857,6 +988,16 @@ def endOfDirectory(handle, succeeded=True, updateListing=False, cacheToDisc=True
         return
 
     elif SETTINGS['proxy_type'] == JSON:
+        budget = float(SETTINGS['art_prefetch'] or 0)
+        if budget > 0:
+            urls = []
+            for item in DATA['items']:
+                for value in dict(getattr(item[1], '_data', {}).get('art', {})).values():
+                    if value and isinstance(value, str) and value.lower().startswith('http'):
+                        urls.append(value.split('|')[0])
+            if urls:
+                prefetch_art(urls, budget)
+
         rows = []
         for item in DATA['items']:
             url = item[0]
@@ -1042,7 +1183,18 @@ xbmcvfs.delete = delete
 xbmcvfs.listdir = listdir
 
 if __name__ == "__main__":
-    if get_argv(1, '') == 'addons':
+    if get_argv(1, '') == 'art':
+        # fetch one artwork url through an addon session and print its local path
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except AttributeError:
+            pass
+        try:
+            fetch_art(get_argv(2, ''), get_argv(3, '') or None)
+        except ProxyException as e:
+            _print(str(e))
+            sys.exit(1)
+    elif get_argv(1, '') == 'addons':
         # list installed addons as JSON. Pass "all" to include modules/repos.
         try:
             sys.stdout.reconfigure(encoding='utf-8')
