@@ -410,6 +410,11 @@ def load_dependencies(addon_id, optional=False, install_missing=False):
             sys.path.insert(0, path)
 
     for elem in root.findall("./requires/import"):
+        # xbmc.* / kodi.* are the platform itself (xbmc.python, xbmc.gui, kodi.resource ...),
+        # declared by addons written for real Kodi. There is nothing to install for them.
+        if elem.attrib['addon'].split('.')[0] in ('xbmc', 'kodi'):
+            continue
+
         if elem.attrib['addon'] != addon_id:
             load_dependencies(elem.attrib['addon'], optional=elem.attrib.get('optional', 'false').lower() == 'true', install_missing=install_missing)
 
