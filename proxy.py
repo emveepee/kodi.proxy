@@ -50,8 +50,21 @@ addons_dir = os.path.join(SETTINGS['userdata'], 'addons')
 addons_data = os.path.join(SETTINGS['userdata'], 'addon_data')
 tmp_dir = os.path.join(SETTINGS['userdata'], 'tmp')
 
+def _as_bool(value, default=False):
+    # settings arrive as strings from config.ini / the environment, where "0" and "false" are
+    # truthy strings - a client passing interactive=0 was still prompted, then died on EOF.
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() not in ('', '0', 'false', 'no', 'off')
+
 if SETTINGS['interactive'] == None:
     SETTINGS['interactive'] = SETTINGS['proxy_type'] == SHELL
+else:
+    SETTINGS['interactive'] = _as_bool(SETTINGS['interactive'])
+
+SETTINGS['debug'] = _as_bool(SETTINGS['debug'])
 
 if SETTINGS['proxy_type'] == JSON:
     try:
@@ -685,9 +698,11 @@ def Dialog_yesno(self, heading, line1, line2="", line3="", nolabel="No", yeslabe
 
 def Dialog_ok(self, heading, line1, line2="", line3=""):
     get_input('\n{}\n {} {} {} [OK]'.format(heading, line1, line2, line3))
+    return True
 
 def Dialog_textviewer(self, heading, message):
     get_input('\n{}\n {} [OK]'.format(heading, message))
+    return True
 
 def Dialog_notification(self, heading, message, icon="", time=0, sound=True):
     _func_print('Notification', locals())
