@@ -581,9 +581,17 @@ def Addon_init(self, id=None):
 
     if os.path.exists(settings_path):
         tree = ET.parse(settings_path)
-        for elem in tree.findall('*/setting'):
-            if 'id' in elem.attrib:
-                self._settings[elem.attrib['id']] = self._settings_defaults.get(elem.attrib['id'], elem.attrib.get('default', ''))
+        # two formats: the old <settings><category><setting id default="x"> and the Kodi 19+
+        # <settings><section><category><group><setting id><default>x</default>. Walk the whole
+        # tree rather than one fixed depth, and take the default from either place.
+        for elem in tree.iter('setting'):
+            setting_id = elem.attrib.get('id')
+            if not setting_id:
+                continue
+
+            default = elem.find('default')
+            default = elem.attrib.get('default', '') if default is None else (default.text or '')
+            self._settings[setting_id] = self._settings_defaults.get(setting_id, default)
 
     if not os.path.exists(po_path):
         log("WARNING: Missing {}".format(po_path))
