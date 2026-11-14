@@ -1152,7 +1152,7 @@ def output_json(listitem):
     print(json.dumps({
         'url': url,
         'headers': headers,
-        'label': listitem.getLabel().strip(),
+        'label': (listitem.getLabel() or '').strip(),
         'properties': dict(data.get('property', {})),
     }, ensure_ascii=False))
     sys.exit(200)
@@ -1177,7 +1177,7 @@ def output_shell(listitem):
 
 def output_tvh(listitem):
     path = listitem.getPath()
-    name = listitem.getLabel().strip()
+    name = (listitem.getLabel() or '').strip()
 
     def escape(value):
         return value.replace('"', r'\"')
