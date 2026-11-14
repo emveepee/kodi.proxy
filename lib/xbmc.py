@@ -1954,7 +1954,7 @@ def sleep(timemillis):
 
 def getLocalizedString(id):
     # type: (int) -> unicode
-    """
+    r"""
     Get a localized 'unicode string'. 
 
     :param id: integer - id# for string you want to localize. 
@@ -2310,7 +2310,7 @@ def getSupportedMedia(mediaType):
 
 def skinHasImage(image):
     # type: (str) -> bool
-    """
+    r"""
     Check skin for presence of Image. 
 
     :param image: string - image filename 
