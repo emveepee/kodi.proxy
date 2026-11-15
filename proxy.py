@@ -624,12 +624,32 @@ def Addon_init(self, id=None):
     if os.path.exists(settings_json_path):
         try:
             with open(settings_json_path, 'rb') as f:
-                self._settings.update(json.load(f))
+                self._settings.update(_as_settings_strings(json.load(f)))
         except Exception as e:
             # never print to stdout: in JSON mode stdout is the response the client parses
             log("WARNING: Failed to load {}: {}".format(settings_json_path, e))
 
     _save_settings(self)
+
+def _as_settings_strings(values):
+    """Settings are strings in Kodi, and addons compare them to "true" / "0" and the like.
+
+    A file this proxy wrote is already all strings, but these files get edited by hand, and JSON
+    invites `true` where Kodi means `"true"`. Left alone, str(True) is "True", which matches
+    nothing an addon tests for, and _save_settings writes the bool straight back - so one slip
+    stays broken and silent. Normalise on the way in.
+    """
+    out = {}
+    for key, value in values.items():
+        if isinstance(value, bool):
+            out[key] = 'true' if value else 'false'
+        elif value is None:
+            out[key] = ''
+        elif isinstance(value, (int, float)):
+            out[key] = repr(value) if isinstance(value, float) else str(value)
+        else:
+            out[key] = value
+    return out
 
 def _save_settings(addon):
     # atomic write (unique temp file + os.replace) so concurrent proxy processes, eg a client running
