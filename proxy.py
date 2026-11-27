@@ -736,7 +736,7 @@ def Dialog_select(self, heading, list, autoclose=0, preselect=-1, useDetails=Fal
 
     for idx, item in enumerate(list):
         try:
-            label = item.getLabel()
+            label = _as_text(item.getLabel())
         except:
             label = item
 
@@ -985,8 +985,21 @@ def _art_session_addon():
 KODI_MARKUP = re.compile(r'\[/?(?:B|I|LIGHT|UPPERCASE|LOWERCASE|CAPITALIZE|COLOR\b[^]]*)]', re.I)
 
 
+def _as_text(value):
+    """Decode a bytes value an addon handed us where Kodi expects a string.
+
+    Kodi's own bindings accept either - plugin.video.amazon-test stores the Prime profile
+    name as `p['name'].encode('utf-8')` and uses it as a list item label - so bytes reaching
+    json.dumps killed the whole listing with "Object of type bytes is not JSON
+    serializable", and the plain-text outputs would have printed it as b'...'."""
+    if isinstance(value, bytes):
+        return value.decode('utf-8', 'replace')
+    return value
+
+
 def _strip_markup(text):
     """Drop Kodi's own markup ("[B]Collection: ...[/B]") from text meant for a JSON client."""
+    text = _as_text(text)
     if not isinstance(text, str):
         return text
     return KODI_MARKUP.sub('', text).replace('[CR]', '\n')
@@ -1132,7 +1145,7 @@ def endOfDirectory(handle, succeeded=True, updateListing=False, cacheToDisc=True
 
     FORMAT_TAGS = ['B', 'COLOR']
     for idx, item in enumerate(DATA['items']):
-        label = item[1].getLabel()
+        label = _as_text(item[1].getLabel())
         for tag in FORMAT_TAGS:
             label = re.sub(r'\[/?{}.*?]'.format(tag), '', label)
 
@@ -1172,7 +1185,7 @@ def output_json(listitem):
     print(json.dumps({
         'url': url,
         'headers': headers,
-        'label': (listitem.getLabel() or '').strip(),
+        'label': (_as_text(listitem.getLabel()) or '').strip(),
         'properties': dict(data.get('property', {})),
     }, ensure_ascii=False))
     sys.exit(200)
@@ -1197,7 +1210,7 @@ def output_shell(listitem):
 
 def output_tvh(listitem):
     path = listitem.getPath()
-    name = (listitem.getLabel() or '').strip()
+    name = (_as_text(listitem.getLabel()) or '').strip()
 
     def escape(value):
         return value.replace('"', r'\"')
