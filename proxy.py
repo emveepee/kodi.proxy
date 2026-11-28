@@ -25,7 +25,7 @@ cmd = os.path.basename(__file__)
 sys.path.append(os.path.join(kodi_home, 'lib'))
 
 import polib
-import xbmc, xbmcaddon, xbmcgui, xbmcplugin, xbmcvfs
+import xbmc, xbmcaddon, xbmcgui, xbmcplugin, xbmcvfs, xbmcdrm
 
 TVHEADEND = 'TVH'
 SHELL = 'SHELL'
@@ -631,6 +631,16 @@ def Addon_init(self, id=None):
 
     _save_settings(self)
 
+    # After the save, so a value forced for this run is never written back into
+    # settings.json and left to govern the next one (see _setting_overrides).
+    # _stored keeps what was on disk: an addon that writes a setting mid-run makes
+    # _save_settings fire again, and this is what it puts back for these keys.
+    # plugin.video.amazon-test does exactly that - its Settings.__setattr__ calls
+    # setSetting, and detectWidevine() assigns wvl1_device straight after probing.
+    overrides = _setting_overrides()
+    self._stored = {k: self._settings.get(k) for k in overrides}
+    self._settings.update(overrides)
+
 def _as_settings_strings(values):
     """Settings are strings in Kodi, and addons compare them to "true" / "0" and the like.
 
@@ -659,8 +669,18 @@ def _save_settings(addon):
 
     path = os.path.join(addon._info['profile'], 'settings.json')
     tmp = '{}.{}.{}.tmp'.format(path, os.getpid(), threading.get_ident())
+
+    # Write the stored value for anything this run forced, not the forced value, and
+    # drop a key that had none - otherwise a per-run choice silently becomes permanent.
+    persist = dict(addon._settings)
+    for key, was in getattr(addon, '_stored', {}).items():
+        if was is None:
+            persist.pop(key, None)
+        else:
+            persist[key] = was
+
     with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(addon._settings, f, indent=4, separators=(',', ': '), sort_keys=True, ensure_ascii=False)
+        json.dump(persist, f, indent=4, separators=(',', ': '), sort_keys=True, ensure_ascii=False)
 
     # Windows refuses to replace a file another process has open; retry briefly
     for attempt in range(20):
@@ -693,6 +713,56 @@ def Addon_setSetting(self, id, value):
 
 def Addon_getAddonInfo(self, id):
     return self._info.get(id, "")
+
+## xbmcdrm ##
+
+# Which Widevine level the client that will PLAY this stream can do - not this host.
+# An addon asks Kodi through xbmcdrm (plugin.video.amazon-test's detectWidevine() is
+# the case this exists for) and chooses its quality tier from the answer: L1 earns the
+# HD manifest, anything else the SD one. Running headless there is no CDM to probe, so
+# the answer has to be told to us, per run, by whoever knows who is about to play:
+#
+#   KODI_PROXY_WIDEVINE=L1   the client decrypts for itself on certified hardware
+#   KODI_PROXY_WIDEVINE=L3   a software CDM, or dasher decrypting on the server
+#
+# L3 is the default because it is the safe one: asking for HD a client cannot play
+# leaves a stream that will not start, while asking for SD always plays.
+def _client_widevine_level():
+    level = (os.environ.get('KODI_PROXY_WIDEVINE') or 'L3').strip().upper()
+    return level if level in ('L1', 'L2', 'L3') else 'L3'
+
+def CryptoSession_init(self, UUID, cipherAlgorithm, macAlgorithm):
+    self._uuid = UUID
+
+def CryptoSession_GetPropertyString(self, name):
+    # Kodi answers 'securityLevel' from the platform's MediaDrm; we answer for the client.
+    if str(name) == 'securityLevel':
+        return _client_widevine_level()
+    return ''
+
+xbmcdrm.CryptoSession.__init__ = CryptoSession_init
+xbmcdrm.CryptoSession.GetPropertyString = CryptoSession_GetPropertyString
+
+
+def _setting_overrides():
+    """Settings forced for this run only, as "id=value" pairs separated by ";".
+
+    An addon that caches a decision in its own config cannot be steered by the DRM
+    probe alone - plugin.video.amazon-test writes autoWV=1 after detecting once and
+    from then on reads the stored wvl1_device - so a per-run override has the last
+    word. These are applied after settings.json is read and are deliberately NOT
+    written back: the next run must be free to decide differently.
+    """
+    raw = os.environ.get('KODI_PROXY_SETTINGS') or ''
+    out = {}
+    for pair in raw.split(';'):
+        if '=' in pair:
+            key, _, value = pair.partition('=')
+            key = key.strip()
+            if key:
+                out[key] = value.strip()
+    return out
+
 
 xbmcaddon.Addon.__init__ = Addon_init
 xbmcaddon.Addon.getLocalizedString = Addon_getLocalizedString
