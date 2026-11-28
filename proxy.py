@@ -708,7 +708,14 @@ def Addon_getSetting(self, id):
     return str(self._settings.get(id, ""))
 
 def Addon_setSetting(self, id, value):
-    self._settings[str(id)] = str(value)
+    key = str(id)
+    if key in getattr(self, '_stored', {}):
+        # Forced for this run, so an addon writing the same key must not win. The Prime
+        # addon re-applies its own kodi_proxy_settings.json through setSetting as it
+        # imports, which undid the per-run choice before anything could read it.
+        log('ignoring setSetting({}) - forced for this run'.format(key))
+        return
+    self._settings[key] = str(value)
     _save_settings(self)
 
 def Addon_getAddonInfo(self, id):
