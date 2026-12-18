@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.rogers"
+       name="Rogers Xfinity Stream"
+       version="0.1.0"
+       provider-name="mvallevand">
+  <requires>
+    <import addon="script.module.requests" version="2.22.0"/>
+    <import addon="script.module.routing" version="0.2.3+matrix.1"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="default.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Rogers Xfinity Stream live TV</summary>
+    <description lang="en_GB">Live channels from a Rogers Xfinity Stream (Ignite TV) subscription, over the Comcast X1 catalogue API. TV Go channels stream anywhere; the rest are in-home only. Sign-in is a one-time paste of the identity token from a browser session, after which the addon provisions itself for two weeks at a time.</description>
+    <platform>all</platform>
+    <language>en</language>
+    <license>GPL-2.0-or-later</license>
+    <assets>
+      <icon>icon.png</icon>
+    </assets>
+  </extension>
+</addon>
