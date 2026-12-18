@@ -13,9 +13,7 @@ what is on now, plus shows and movies.
 
 ## Needs installed alongside it
 
-```
-script.module.requests    script.module.routing    script.module.inputstreamhelper
-```
+Nothing. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
 
 ## Signing in
 

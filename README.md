@@ -12,11 +12,14 @@ commit for commit - and extends it to run a wider set of addons headlessly: Kodi
 
 You do not need the whole repository. Each release carries separate zips:
 
-- `kodi.proxy-<version>.zip` - the proxy on its own
+- `kodi.proxy-<version>.zip` - the proxy, with the `script.module.*` stubs every addon
+  here depends on, so one zip is enough to start
 - `<addon.id>-<version>.zip` - one addon, laid out the way Kodi's *install from zip*
   expects, so the same file works through the proxy or in a real Kodi
 
-Take the proxy plus only the addons you actually want. To build them yourself:
+Take the proxy plus only the addons you actually want. No addon needs a second addon
+fetched to satisfy it; some need a pip package, named in that addon's page under
+[docs/addons](docs/addons). To build them yourself:
 
 ```
 python tools/make_zips.py                    # everything, into dist/

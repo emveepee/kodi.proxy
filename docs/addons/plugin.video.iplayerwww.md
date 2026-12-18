@@ -15,15 +15,21 @@ licence server and no Widevine is involved.
 
 ## Needs installed alongside it
 
+No addons: all five it requires ship inside `kodi.proxy.zip` as stubs. From pip:
+
 ```
-script.module.requests        resource.images.iplayerwww
-script.module.pytz            inputstream.adaptive
-script.module.tzlocal
+pip install requests pytz
 ```
 
-`requests` can come from the addon zip or from pip (`pip install requests`); the addon
-imports it either way. Everything else it needs is in the standard library or bundled in the
-proxy's `lib/`.
+`pytz` is imported inside one function, for the schedule times - without it that one path
+raises and the rest of the addon is unaffected. `tzlocal` is declared by the addon but never
+imported, so nothing needs it.
+
+The icons are the one visible loss. The addon points at
+`resource://resource.images.iplayerwww/media/...`, and that resource addon is 106 files of
+pure artwork, which is not shipped here - so channel icons resolve to nothing. Listings and
+playback are unaffected. Install the real `resource.images.iplayerwww` from the Kodi
+repository if you want them.
 
 ## Signing in (optional)
 

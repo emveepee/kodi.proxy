@@ -12,9 +12,7 @@ Global, Slice, HGTV, Food Network, History, Showcase and the other Corus network
 
 ## Needs installed alongside it
 
-```
-script.module.requests    script.module.routing    script.module.inputstreamhelper
-```
+Nothing. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
 
 ## Signing in
 

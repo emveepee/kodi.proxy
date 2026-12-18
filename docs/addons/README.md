@@ -37,10 +37,13 @@ and never part of a release zip. An addon that writes credentials inside its own
 
 ## Installing an addon
 
-Take `<addon.id>-<version>.zip` from the release, unpack it into `addons/` so the addon's
-own folder sits at `addons/<addon.id>/`, and do the same for everything under
-**Needs installed alongside it**. Then check it loads, which needs no network and no
-account:
+Take `<addon.id>-<version>.zip` from the release and unpack it into `addons/`, so the
+addon's own folder sits at `addons/<addon.id>/`. There is no second addon to chase: the
+`script.module.*` an addon declares are shipped inside `kodi.proxy.zip`, because an addon
+whose required dependency is missing refuses to start at all. **Needs installed alongside
+it** on each page lists only pip packages, where there are any.
+
+Then check it loads, which needs no network and no account:
 
 ```
 python proxy.py addons

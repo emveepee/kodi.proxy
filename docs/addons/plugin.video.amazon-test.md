@@ -14,7 +14,9 @@ changes are the commit after that one.
 
 ## Needs installed alongside it
 
-Nothing from `addons/`. From pip, into the same Python the proxy runs:
+No addons: every module it names is either shipped inside `kodi.proxy.zip` or optional, and
+`pyxbmct` - which `login.py` imports as its classes are defined - is stubbed in the proxy's
+`lib/`. From pip, into the same Python the proxy runs:
 
 ```
 pip install requests mechanicalsoup pycryptodomex

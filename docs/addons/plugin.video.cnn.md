@@ -13,9 +13,7 @@ Adobe Pass by device code; playback is WBD Bolt.
 
 ## Needs installed alongside it
 
-```
-script.module.requests    script.module.routing    script.module.inputstreamhelper
-```
+Nothing. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
 
 ## Signing in
 
