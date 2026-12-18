@@ -36,8 +36,9 @@ repository if you want them.
 Playback needs no account. Sign-in is only for the personal rows - Continue Watching,
 Watchlist and Recommendations.
 
-Confirmed working: a user in the UK has signed in with their own BBC account. Upstream's own
-developers run without an account, so this path gets little exercise there.
+Confirmed working: a user in the UK has signed in with his own BBC account and seen his
+personal rows. Upstream's own developers run without an account, so this path gets little
+exercise there.
 
 ```
 python proxy.py settings plugin.video.iplayerwww bbc_id_enabled=true bbc_id_username=you@example.com bbc_id_password=-
