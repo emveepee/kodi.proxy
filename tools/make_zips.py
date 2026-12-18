@@ -108,13 +108,19 @@ def build_addon(addon_id):
 
 
 def build_core():
-    ver = '0.0.0'
-    try:
-        import subprocess
-        ver = subprocess.check_output(['git', 'describe', '--tags', '--always'],
-                                      cwd=ROOT, stderr=subprocess.DEVNULL).decode().strip()
-    except Exception:
-        pass
+    # KODI_PROXY_VERSION is how CI names a tagged build: the tag is already in hand
+    # there, and asking git for it would mean fetching the whole history just to
+    # learn something the runner was told. Falling back to describe keeps a local
+    # build named after the commit.
+    ver = (os.environ.get('KODI_PROXY_VERSION') or '').strip()
+    if not ver:
+        ver = '0.0.0'
+        try:
+            import subprocess
+            ver = subprocess.check_output(['git', 'describe', '--tags', '--always'],
+                                          cwd=ROOT, stderr=subprocess.DEVNULL).decode().strip()
+        except Exception:
+            pass
     members = []
     for item in CORE:
         full = os.path.join(ROOT, item)
