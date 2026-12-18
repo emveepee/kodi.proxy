@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.ctv"
+       name="CTV (Bell Media)"
+       version="0.1.0"
+       provider-name="mvallevand">
+  <requires>
+    <import addon="script.module.requests" version="2.22.0"/>
+    <import addon="script.module.inputstreamhelper" version="0.5.6"/>
+    <import addon="script.module.routing" version="0.2.3+matrix.1"/>
+  </requires>
+  <extension point="xbmc.python.pluginsource" library="default.py">
+    <provides>video</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">CTV live channels, shows and movies with a Bell Media account linked to a TV provider</summary>
+    <description lang="en_GB">Live CTV, CTV2 and the CTV specialty channels your Bell Media account is entitled to (TV provider linked on crave.ca), with what's on now, plus the shows and movies included with your provider. Crave-only titles and episodes are hidden.</description>
+    <platform>all</platform>
+    <language>en</language>
+    <license>GPL-2.0-or-later</license>
+    <assets>
+      <icon>icon.png</icon>
+      <fanart>fanart.jpg</fanart>
+    </assets>
+  </extension>
+</addon>
