@@ -26,6 +26,19 @@ DIST = os.path.join(ROOT, 'dist')
 CORE = ['proxy.py', 'proxy', 'server.py', 'channels.py', 'config.ini',
         'iptv_merge.m3u8.sh', 'tv_grab_iptv_merge', 'tvh.sh', 'README.md', 'lib', 'docker']
 
+# Addon-shaped parts of the proxy, not addons anyone chose to install. Every video
+# addon here declares some of them in its <requires>, and load_dependencies refuses
+# to start an addon whose dependency is missing - so leaving them to be fetched
+# separately means every addon fails until all of them are present. They ship
+# inside kodi.proxy.zip instead, and get no archive of their own.
+STUB_ADDONS = ['inputstream.adaptive',
+               'script.module.requests',
+               'script.module.routing',
+               'script.module.inputstreamhelper',
+               'script.module.pytz',
+               'script.module.tzlocal',
+               'resource.images.iplayerwww']
+
 SKIP_DIRS = {'__pycache__', '.git', '.github', '.vs', '.vscode', '.claude',
              'addon_data', 'tests', 'patch10'}
 
@@ -109,6 +122,11 @@ def build_core():
             members += [(f, os.path.join('kodi.proxy', item, rel)) for f, rel in walk(full)]
         elif os.path.isfile(full):
             members.append((full, os.path.join('kodi.proxy', item)))
+    for item in STUB_ADDONS:
+        full = os.path.join(ROOT, 'addons', item)
+        if os.path.isdir(full):
+            members += [(f, os.path.join('kodi.proxy', 'addons', item, rel))
+                        for f, rel in walk(full)]
     write_zip(os.path.join(DIST, 'kodi.proxy-%s.zip' % ver), members)
 
 
@@ -121,6 +139,8 @@ def main(argv):
     addons = os.path.join(ROOT, 'addons')
     if os.path.isdir(addons):
         for d in sorted(os.listdir(addons)):
+            if d in STUB_ADDONS:
+                continue   # shipped inside kodi.proxy.zip
             if os.path.isfile(os.path.join(addons, d, 'addon.xml')):
                 build_addon(d)
 

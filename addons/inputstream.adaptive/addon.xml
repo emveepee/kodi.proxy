@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addon id="inputstream.adaptive" name="InputStream Adaptive" version="21.0.0" provider-name="peak3d">
+    <extension point="kodi.inputstream" listitemprops="license_type,license_key,manifest_type,stream_headers,manifest_headers" extension=".mpd,.m3u8">
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <summary>Adaptive bitrate input stream add-on</summary>
+    </extension>
+</addon>

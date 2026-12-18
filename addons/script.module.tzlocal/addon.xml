@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="script.module.tzlocal"
+       name="tzlocal"
+       version="5.0.1"
+       provider-name="kodi.proxy-stub">
+  <requires/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Local timezone stub - uses pip-installed tzlocal</summary>
+    <platform>all</platform>
+  </extension>
+</addon>

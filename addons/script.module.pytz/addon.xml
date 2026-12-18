@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="script.module.pytz"
+       name="pytz"
+       version="2023.3.0+matrix.1"
+       provider-name="kodi.proxy-stub">
+  <requires/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Timezone library stub - uses pip-installed pytz</summary>
+    <platform>all</platform>
+  </extension>
+</addon>
