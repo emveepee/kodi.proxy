@@ -6,34 +6,55 @@
 asks for them to be installed from his repository rather than from a zip. Redistributing
 them here would be neither legal nor what he asked for.
 
-They work through the proxy. Install them from the source, and if you use them,
+They work through the proxy. Get them from his mirror, and if you use them,
 **[support his work](https://www.matthuisman.nz/p/support-me.html)** - there is a Patreon
 with supporter perks. He maintains a large number of these addons.
 
 | | |
 |---|---|
-| Upstream | <https://slyguy.uk/.repo/> (mirror: <https://github.com/matthuisman/slyguy.addons>) |
-| Installing | <https://www.matthuisman.nz/2020/02/slyguy-kodi-repository.html> |
+| Where to get them | <https://github.com/matthuisman/slyguy.addons> |
 | Support | <https://www.matthuisman.nz/p/support-me.html> |
 | Account needed | **Yes** - one per service (Disney+, Paramount+, ...) |
 | Credentials stored in | `addon_data/script.module.slyguy/settings.db` |
 
+His usual instructions install a Kodi repository, which then fetches and updates the addons
+for you. There is no Kodi here to do that, so the zips have to be fetched by hand. Use the
+GitHub mirror: `https://slyguy.uk/.repo/` is the machine-readable repository Kodi talks to
+and returns 403 to a browser, so there is nothing to click through there.
+
 ## Installing
 
-Follow his instructions above. In proxy terms, unpack into `addons/` so each folder sits at
-`addons/<addon.id>/`. At minimum you need:
+Four addons at least. The first three are **required**, not optional - `script.module.slyguy`
+names `slyguy.dependencies` and `repository.slyguy` in its `<requires>`, and an addon whose
+required dependency is missing will not start at all, which is what his README means by
+saying they cannot be installed as a bare zip:
 
 ```
-repository.slyguy        script.module.slyguy        slyguy.dependencies
+repository.slyguy    script.module.slyguy    slyguy.dependencies
 ```
 
-plus the service you want - `slyguy.disney.plus`, `slyguy.paramount.plus` and so on. All
-three of the first are **required**, not optional: `script.module.slyguy` declares
-`slyguy.dependencies` and `repository.slyguy` in its `<requires>`, and an addon whose
-required dependency is missing will not start at all. That is why his README says they
-cannot be installed as a bare zip.
+plus the service you want - `slyguy.disney.plus`, `slyguy.paramount.plus` and so on.
 
-Nothing extra is needed from pip: `slyguy.dependencies` carries its own libraries.
+`repository.slyguy` is only the repository definition and does nothing useful without Kodi,
+but it still has to be present for the dependency check to pass.
+
+For each one, open its folder in the
+[mirror](https://github.com/matthuisman/slyguy.addons), take the **highest-numbered zip**
+in it, and unpack that into `addons/` so the addon's own folder ends up at
+`addons/<addon.id>/` - the zips already have that folder at their root, so unpacking into
+`addons/` is all it takes.
+
+To fetch one without a browser, the raw URL follows the same shape:
+
+```
+curl -LO https://github.com/matthuisman/slyguy.addons/raw/master/script.module.slyguy/script.module.slyguy-0.87.9.zip
+```
+
+`slyguy.dependencies` is large - around 18 MB, since it carries its own copies of the
+libraries the addons import. That is also why nothing extra is needed from pip.
+
+Updating is the same exercise again: there is no repository client here to notice a new
+version, so re-download when you want one.
 
 ## Then run the patcher
 
