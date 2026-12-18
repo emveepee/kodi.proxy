@@ -501,46 +501,74 @@ def ScrapeAtoZEpisodes(page_url):
 
 
 def ListCategories():
-    """Parses the available categories and creates directories for selecting one of them.
-    The category names are scraped from the website.
+    """Creates a directory per category.
+
+    These used to be scraped from the home page, which now links only a handful of them - the rest
+    were simply missing from the menu. The iBL catalogue lists them all.
     """
-    html = OpenURL('https://www.bbc.co.uk/iplayer')
-    match = re.compile(
-        '<a href="/iplayer/categories/(.+?)/featured".*?><span class="lnk__label">(.+?)</span>'
-        ).findall(html)
-    for url, name in match:
-        if ((name == "View all") or (name == "A-Z")):
-            continue
-        AddMenuEntry(name, url, 126, '', '', '')
+    resp = OpenRequest('get', 'https://ibl.api.bbc.co.uk/ibl/v1/categories')
+    for category in json.loads(resp).get('categories') or []:
+        if category.get('id') and category.get('title'):
+            AddMenuEntry(category['title'], category['id'], 126, '', '', '')
 
 
 def ListCategoryFilters(url):
-    """Parses the available category filters (if available) and creates directories for selcting them.
-    If there are no filters available, all programmes will be listed using GetFilteredCategory.
-    """
-    url = url.split('/')[0]
-    NEW_URL = 'https://www.bbc.co.uk/iplayer/categories/%s/a-z' % url
+    """Lists the programmes of a category.
 
-    # Read selected category's page.
-    html = OpenURL(NEW_URL)
-    # Some categories offer filters, we want to provide these filters as options.
-    match1 = re.findall(
-        '<a href="/iplayer/categories/(.+?)/a-z".*?>(.+?)</a>',
-        html,
-        re.DOTALL)
-    if match1:
-        AddMenuEntry('All', url, 126, '', '', '')
-        for url, name in match1:
-            AddMenuEntry(name, url, 126, '', '', '')
-    else:
-        GetFilteredCategory(url)
+    Categories used to offer sub-filters as "/iplayer/categories/<id>/a-z" links on the page. That
+    markup is gone, and the pattern that scraped them matched across the rewritten page instead,
+    producing entries whose title and id were both raw HTML. The iBL catalogue exposes no
+    sub-categories either, so there is nothing to filter by: list the category itself.
+    """
+    GetFilteredCategory(url.split('/')[0])
 
 
 def GetFilteredCategory(url):
-    """Parses the programmes available in the category view."""
-    NEW_URL = 'https://www.bbc.co.uk/iplayer/categories/%s/a-z' % url
+    """Lists the programmes of a category.
 
-    ScrapeEpisodes(NEW_URL)
+    The /iplayer/categories/<id>/a-z pages no longer embed the redux state ScrapeJSON reads, so
+    scraping them yields nothing at all and the category comes back empty. The iBL catalogue API
+    still serves the same listing, as JSON in the shape ParseSingleJSON already understands.
+    """
+    CATEGORY_URL = 'https://ibl.api.bbc.co.uk/ibl/v1/categories/%s/programmes?per_page=%d&page=%d'
+    PER_PAGE = 100
+
+    category, _, page_arg = url.partition('?page=')
+    page = int(page_arg) if page_arg.isdigit() else 1
+    # 0 means "one page at a time, with a Next entry" - the same setting ScrapeEpisodes honours
+    one_page_only = int(ADDON.getSetting('paginate_episodes')) == 0
+
+    def get_page(number):
+        try:
+            resp = OpenRequest('get', CATEGORY_URL % (category, PER_PAGE, number))
+            return json.loads(resp).get('category_programmes') or {}
+        except Exception as e:
+            # an id the catalogue does not know (or a blip on one page of many) is an empty page,
+            # not a traceback in the middle of a listing
+            xbmc.log('Failed to list category %s page %s: %r' % (category, number, e))
+            return {}
+
+    added_playables = []
+    added_directories = []
+
+    pages = [get_page(page)]
+    total_pages = -(-pages[0].get('count', 0) // PER_PAGE)
+
+    if one_page_only:
+        if page < total_pages:
+            AddMenuEntry(" [COLOR ffffa500]%s >>[/COLOR]" % translation(30320),
+                         '%s?page=%d' % (category, page + 1), 126, '', '', '')
+    elif total_pages > page:
+        # a big category runs to a dozen pages; fetched one after another that is most of the
+        # time spent opening it, and they do not depend on each other
+        from concurrent import futures
+        with futures.ThreadPoolExecutor(max_workers=8) as executor:
+            rest = list(executor.map(get_page, range(page + 1, total_pages + 1)))
+        pages.extend(rest)
+
+    for programmes in pages:
+        for item in programmes.get('elements') or []:
+            ParseSingleJSON(None, item, item.get('title', ''), added_playables, added_directories)
 
 
 def ListChannelHighlights():
@@ -993,6 +1021,13 @@ def AddAvailableStreamItem(name, url, iconimage, description):
         match = [x for x in streams if (x[0] == source)]
     else:
         match = streams
+    if not match:
+        # the preferred source served nothing; take whatever did, as the live path does, rather
+        # than indexing an empty list
+        match = streams
+    if not match:
+        xbmcgui.Dialog().ok(translation(30403), translation(30404))
+        return
     PlayStream(name, match[0][2], iconimage, description, subtitles_url,
                episode_id=stream_ids['episode_id'], stream_id=strm_id)
 
@@ -1041,7 +1076,11 @@ def AddAvailableLiveStreamItemSelector(name, channelname, iconimage, watch_from_
 
 
 def AddAvailableLiveDASHStreamItem(name, channelname, iconimage, watch_from_start=False):
-    streams = ParseLiveDASHStreams(channelname)
+    streams = ParseLiveStreams(channelname)
+    if not streams:
+        # no supplier served us a playable format; say so rather than indexing an empty list
+        xbmcgui.Dialog().ok(translation(30403), translation(30404))
+        return
 
     source = int(ADDON.getSetting('live_source'))
     if source > 0:
@@ -1065,7 +1104,7 @@ def AddAvailableLiveStreamsDirectory(name, channelname, iconimage, watch_from_st
         channelname: determines which channel is queried.
         watch_from_start: True if the current programme is to be played from the start.
     """
-    streams = ParseLiveDASHStreams(channelname)
+    streams = ParseLiveStreams(channelname)
     suppliers = ['', 'Akamai', 'Limelight', 'Bidi','Cloudfront']
     for supplier, bitrate, url, resolution in streams:
         title = name + ' - [I][COLOR fff1f1f1]%s[/COLOR][/I]' % (suppliers[supplier])
@@ -1222,7 +1261,8 @@ def PlayStream(name, url, iconimage, description='', subtitles_url='', episode_i
     liz.setProperty("IsPlayable", "true")
     liz.setPath(url)
     liz.setProperty('inputstream', 'inputstream.adaptive')
-    liz.setProperty('inputstream.adaptive.manifest_type', 'mpd')
+    liz.setProperty('inputstream.adaptive.manifest_type',
+                    'hls' if '.m3u8' in url else 'mpd')
     if subtitles_url and ADDON.getSetting('subtitles') == 'true':
         # print "Downloading subtitles"
         subtitles_file = download_subtitles(subtitles_url)
@@ -1357,31 +1397,51 @@ def ParseMediaselector(stream_id):
 
 
 def ParseStreamsHLSDASH(stream_id):
-    return ParseDASHStreams(stream_id)
+    return ParseCatchupStreams(stream_id)
 
 
-def ParseDASHStreams(stream_id):
-    streams = []
+def ParseCatchupStreams(stream_id):
+    """The streams for a programme, HLS for preference, with their subtitles.
+
+    HLS rather than the DASH published beside it for the same reason the live path prefers it:
+    ffmpeg's dash demuxer advances past a fragment it cannot fetch rather than waiting, so it
+    runs away from a live edge and never recovers. This path is not only catch-up - a live
+    simulcast programme (sport, news, an event) is listed as an ordinary episode, and
+    ScrapeAvailableStreams resolves its `simulcast` version to a *service* id, so what comes back
+    here is a live manifest. Measured on one: 26.5s of clean playback, then a 404 every 0.5s.
+    Preferring HLS everywhere avoids having to tell the two apart, and also sidesteps the
+    `startNumber` off-by-one that costs a 400 per representation on DASH.
+
+    Falls back to DASH, so a programme published in only one format still plays.
+    """
+    by_format = {}
     subtitles = []
-    # print "Parsing streams for PID: %s"%stream_id
     mediaselector = ParseMediaselector(stream_id)
-    # Open the page with the actual strem information and display the various available streams.
     source = int(ADDON.getSetting('catchup_source'))
     for url, protocol, supplier, transfer_format in mediaselector[0]:
-        tmp_sup = 0
-        tmp_br = 0
-        if transfer_format == 'dash':
-            if 'akamai' in supplier and source in [0,1]:
-                tmp_sup = 1
-            elif 'limelight' in supplier and source in [0,2]:
-                tmp_sup = 2
-            elif 'bidi' in supplier and source in [0,3]:
-                tmp_sup = 3
-            elif 'cloudfront' in supplier and source in [0,4]:
-                tmp_sup = 4
-            else:
-                continue
-            streams.append((tmp_sup, 1, url, '1280x720', protocol))
+        if 'akamai' in supplier and source in [0,1]:
+            tmp_sup = 1
+        elif 'limelight' in supplier and source in [0,2]:
+            tmp_sup = 2
+        elif 'bidi' in supplier and source in [0,3]:
+            tmp_sup = 3
+        elif 'cloudfront' in supplier and source in [0,4]:
+            tmp_sup = 4
+        else:
+            continue
+        by_format.setdefault(transfer_format, []).append(
+            (tmp_sup, 1, url, '1280x720', protocol))
+
+    streams = []
+    for transfer_format in ('hls', 'dash'):
+        if by_format.get(transfer_format):
+            streams = by_format[transfer_format]
+            xbmc.log('[ipwww_video] %s: playing %s (%d stream(s)); mediaselector offered %s'
+                     % (stream_id, transfer_format, len(streams), sorted(by_format)))
+            break
+    else:
+        xbmc.log('[ipwww_video] %s: mediaselector offered no playable format (%s)'
+                 % (stream_id, sorted(by_format)))
     source = int(ADDON.getSetting('subtitle_source'))
     for href, protocol, supplier in mediaselector[1]:
         if '$Number$' in href:
@@ -1405,26 +1465,43 @@ def ParseDASHStreams(stream_id):
     return streams, subtitles
 
 
-def ParseLiveDASHStreams(channelname):
-    streams = []
+def ParseLiveStreams(channelname):
+    """The live streams for a channel, HLS for preference.
+
+    HLS rather than the DASH published beside it because ffmpeg's dash demuxer advances past a
+    fragment it cannot fetch instead of waiting for it. A live stream has no next fragment to
+    recover onto, so once playback catches the live edge it runs away: observed on bbc_two_hd as
+    clean playback for 26s, then a 404 every 0.5s while the edge advanced only once per 1.9s,
+    diverging for good. The hls demuxer re-reads the playlist and waits, and starts three
+    segments back from the edge (live_start_index) instead of on top of it.
+
+    Falls back to DASH, so a service that mediaselector offers in only one format still plays.
+    """
+    by_format = {}
     mediaselector = ParseMediaselector(channelname)
-    # print mediaselector
     for provider_url, protocol, provider_name, transfer_format in mediaselector[0]:
-        if transfer_format == 'dash':
-            tmp_sup = ''
-            if 'akamai' in provider_name:
-                tmp_sup = 1
-            elif 'll' in provider_name or 'limelight' in provider_name:
-                tmp_sup = 2
-            elif 'bidi' in provider_name:
-                tmp_sup = 3
-            elif 'cloudfront' in provider_name:
-                tmp_sup = 4
-            else:
-                continue
-            streams.append((tmp_sup, 1, provider_url, '1280x720'))
-    # print streams
-    return streams
+        if 'akamai' in provider_name:
+            tmp_sup = 1
+        elif 'll' in provider_name or 'limelight' in provider_name:
+            tmp_sup = 2
+        elif 'bidi' in provider_name:
+            tmp_sup = 3
+        elif 'cloudfront' in provider_name:
+            tmp_sup = 4
+        else:
+            continue
+        by_format.setdefault(transfer_format, []).append((tmp_sup, 1, provider_url, '1280x720'))
+
+    for transfer_format in ('hls', 'dash'):
+        streams = by_format.get(transfer_format)
+        if streams:
+            xbmc.log('[ipwww_video] live %s: playing %s (%d stream(s)); mediaselector offered %s'
+                     % (channelname, transfer_format, len(streams), sorted(by_format)))
+            return streams
+
+    xbmc.log('[ipwww_video] live %s: mediaselector offered no playable format (%s)'
+             % (channelname, sorted(by_format)))
+    return []
 
 
 def ScrapeAvailableStreams(url):

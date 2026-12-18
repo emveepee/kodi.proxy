@@ -4,8 +4,10 @@ import sys
 import os
 import re
 from operator import itemgetter
-from resources.lib.ipwww_common import translation, AddMenuEntry, OpenURL, \
+from resources.lib.ipwww_common import translation, AddMenuEntry, OpenURL, OpenRequest, \
                                        CheckLogin, CreateBaseDirectory, GeoBlockedError, ProgressDlg
+
+from urllib.parse import urljoin
 
 import xbmc
 import xbmcvfs
@@ -244,100 +246,84 @@ def GetPage(page_url, just_episodes=False):
         xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_VIDEO_TITLE)
 
 
+RMS_API = 'https://rms.api.bbc.co.uk/v2/'
+RMS_PAGE_SIZE = 100
+
+
+def GetSounds(path):
+    """One response from the BBC Sounds catalogue API."""
+    return json.loads(OpenRequest('get', RMS_API + path))
+
+
+def AddSoundsProgrammes(programmes, container_url=''):
+    """Adds a list of Sounds playable items, and a directory for each one's brand.
+
+    This is the shape the Sounds pages used to embed and this module used to pick out of them, so
+    the API's items need no translating.
+    """
+    for programme in programmes:
+        titles = programme.get('titles') or {}
+        pro_name = titles.get('primary') or ''
+        if titles.get('secondary'):
+            pro_name += ' - ' + titles['secondary']
+        if titles.get('tertiary'):
+            pro_name += ' - ' + titles['tertiary']
+
+        pro_icon = ''
+        if programme.get('image_url'):
+            pro_icon = programme['image_url'].replace("{recipe}", "624x624")
+
+        if not programme.get('urn'):
+            continue
+        pro_url = 'https://www.bbc.co.uk/sounds/play/' + programme['urn'][-8:]
+
+        synopses = programme.get('synopses') or {}
+        pro_syn = synopses.get('long') or synopses.get('medium') or synopses.get('short') or ''
+
+        CheckAutoplay(pro_name, pro_url, pro_icon, pro_syn, '')
+
+        container = programme.get('container')
+        if container and container.get('type') == 'brand' and container.get('id'):
+            pro_brand_url = 'https://www.bbc.co.uk/sounds/brand/' + container['id']
+            # inside that brand already, every episode would add a link back to it
+            if container_url.startswith(pro_brand_url):
+                continue
+            brand_synopses = container.get('synopses') or {}
+            pro_brand_syn = (brand_synopses.get('long') or brand_synopses.get('medium')
+                             or brand_synopses.get('short') or '')
+            AddMenuEntry('[B]%s[/B]' % container.get('title', ''), pro_brand_url, 137, pro_icon,
+                         pro_brand_syn, '')
+
+
 def GetCategoryPage(category, just_episodes=False):
+    """Lists one page of a Sounds category or brand.
+
+    The /sounds/category/<id> and /sounds/brand/<id> pages stopped embedding the
+    window.__PRELOADED_STATE__ blob this scraped, so both listed nothing at all. The catalogue API
+    serves the same items. These listings are long - Comedy alone runs to 19,181 episodes - so
+    they come a page at a time with a Next entry rather than being walked to the end.
+    """
+    offset = 0
+    offset_match = re.search(r'[?&]offset=(\d+)', category)
+    if offset_match:
+        offset = int(offset_match.group(1))
+        category = category.split('?')[0]
+
+    container_id = category.rstrip('/').rsplit('/', 1)[-1]
+    selector = 'container' if '/brand/' in category else 'category'
 
     with ProgressDlg(translation(30319)) as pDialog:
-        page_base_url = category
-        page_url = page_base_url+'?sort=title'
-        # print('Opening '+page_url)
-        html = OpenURL(page_url)
+        page = GetSounds('programmes/playable?%s=%s&limit=%d&offset=%d'
+                         % (selector, container_id, RMS_PAGE_SIZE, offset))
+        AddSoundsProgrammes(page.get('data') or [], category)
+        pDialog.update(100, translation(30319))
 
-        total_pages = 1
-        current_page = 1
-        page_range = list(range(1))
-        paginate = re.search(r'pagination-button__number',html)
-        next_page = 1
-        if paginate:
-            pages = re.findall(r'class="sc-c-pagination-button__number.*?</li>', html, flags=(re.DOTALL | re.MULTILINE))
-            if pages:
-                last = pages[-1]
-                last_page = re.search(r'<span>(.*?)</span>',last)
-                total_pages = int(last_page.group(1))
-                page_range = list(range(1, total_pages+1))
+    if offset + RMS_PAGE_SIZE < (page.get('total') or 0):
+        AddMenuEntry(" [COLOR ffffa500]%s >>[/COLOR]" % translation(30320),
+                     '%s?offset=%d' % (category, offset + RMS_PAGE_SIZE), 137, '', '', '')
 
-        for page in page_range:
-            # print('Processing page '+str(page))
-            if page > current_page:
-                page_url = page_base_url+'?page='+str(page)+'&sort=title'
-                # print(page_url)
-                html = OpenURL(page_url)
-            match = re.search(r'window.__PRELOADED_STATE__ = (.*?);\s*</script>', html, re.DOTALL)
-            if match:
-                data = match.group(1)
-                json_data = json.loads(data)
-                # print(json_data)
-                if 'modules' in json_data:
-                    # print('Has modules')
-                    if 'data' in json_data['modules']:
-                        # print('Has data')
-                        for data in json_data['modules']['data']:
-                            # print('Data-ID: '+data['id'])
-                            if ('id' in data and data['id'] == 'container_list'):
-                                if 'data' in data:
-                                   for programme in data['data']:
-                                       # print(programme)
-                                       pro_name = []
-                                       pro_url = []
-                                       pro_icon = []
-                                       pro_syn = []
-                                       pro_brand = []
-                                       pro_brand_url = []
-                                       pro_brand_syn = []
-                                       if 'titles' in programme:
-                                           pro_name = programme['titles']['primary']
-                                       if ('secondary' in programme['titles'] and programme['titles']['secondary'] is not None):
-                                           pro_name += ' - '+programme['titles']['secondary']
-                                       if ('tertiary' in programme['titles'] and programme['titles']['tertiary'] is not None):
-                                           pro_name += ' - '+programme['titles']['tertiary']
-                                       if 'image_url' in programme:
-                                           pro_icon = programme['image_url'].replace("{recipe}","624x624")
-                                       if 'urn' in programme:
-                                           pro_url = 'https://www.bbc.co.uk/sounds/play/'+programme['urn'][-8:]
-                                       if 'synopses' in programme:
-                                           if ('long' in programme['synopses'] and programme['synopses']['long'] is not None):
-                                               pro_syn = programme['synopses']['long']
-                                           elif ('medium' in programme['synopses'] and programme['synopses']['medium'] is not None):
-                                               pro_syn = programme['synopses']['medium']
-                                           elif ('short' in programme['synopses'] and programme['synopses']['short'] is not None):
-                                               pro_syn = programme['synopses']['short']
-                                       # print(pro_name)
-                                       # print(pro_icon)
-                                       # print(pro_url)
-                                       # print(pro_syn)
-                                       CheckAutoplay(pro_name, pro_url, pro_icon, pro_syn, '')
-                                       if ('container' in programme and programme['container'] is not None):
-                                           # print('Has container')
-                                           if programme['container']['type'] == 'brand':
-                                               pro_brand = '[B]'+programme['container']['title']+'[/B]'
-                                               pro_brand_url = 'https://www.bbc.co.uk/sounds/brand/'+programme['container']['id']
-                                               # print(pro_brand_url)
-                                               if 'synopses' in programme['container']:
-                                                   if ('long' in programme['container']['synopses'] and
-                                                       programme['container']['synopses']['long'] is not None):
-                                                        pro_brand_syn = programme['container']['synopses']['long']
-                                                   elif ('medium' in programme['container']['synopses'] and
-                                                         programme['container']['synopses']['medium'] is not None):
-                                                        pro_brand_syn = programme['container']['synopses']['medium']
-                                                   elif ('short' in programme['container']['synopses'] and
-                                                         programme['container']['synopses']['short'] is not None):
-                                                       pro_brand_syn = programme['container']['synopses']['short']
-                                               if not(page_base_url.startswith(pro_brand_url)):
-                                                   AddMenuEntry(pro_brand, pro_brand_url, 137, pro_icon, pro_brand_syn, '')
-            percent = int(100*page/total_pages)
-            pDialog.update(percent,translation(30319))
-
-        xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_UNSORTED)
-        xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_VIDEO_TITLE)
+    xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_UNSORTED)
+    xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_VIDEO_TITLE)
 
 
 def GetEpisodes(url):
@@ -347,11 +333,11 @@ def GetEpisodes(url):
 
 def AddAvailableLiveStreamItem(name, channelname, iconimage):
     """Play a live stream based on settings for preferred live source and bitrate."""
-    URL = 'https://www.bbc.co.uk/sounds/play/live:'+channelname
-    jwt = GetJWT(URL)
-    streams = ParseStreams(channelname, jwt)
-    # print('Located live streams')
-    # print(streams)
+    streams = ParseLiveStreams(channelname)
+    if not streams:
+        # no region served us a playable stream; say so rather than falling off an empty list
+        xbmcgui.Dialog().ok(translation(30403), translation(30404))
+        return
     source = int(ADDON.getSetting('radio_source'))
     if source > 0:
         # Case 1: Selected source
@@ -367,9 +353,10 @@ def AddAvailableLiveStreamItem(name, channelname, iconimage):
 
 
 def AddAvailableLiveStreamsDirectory(name, channelname, iconimage):
-    URL = 'https://www.bbc.co.uk/sounds/play/live:'+channelname
-    jwt = GetJWT(URL)
-    streams = ParseStreams(channelname, jwt)
+    streams = ParseLiveStreams(channelname)
+    if not streams:
+        xbmcgui.Dialog().ok(translation(30403), translation(30404))
+        return
     suppliers = ['', 'Akamai', 'Limelight', 'Cloudfront']
     for href, protocol, supplier, transfer_format, bitrate in streams:
         title = name + ' - [I][COLOR ffd3d3d3]%s - %s kbps[/COLOR][/I]' % (suppliers[supplier], bitrate)
@@ -391,7 +378,8 @@ def PlayStream(name, url, iconimage, description, subtitles_url):
     liz.setProperty("IsPlayable", "true")
     liz.setPath(url)
     liz.setProperty('inputstream', 'inputstream.adaptive')
-    liz.setProperty('inputstream.adaptive.manifest_type', 'mpd')
+    liz.setProperty('inputstream.adaptive.manifest_type',
+                    'hls' if '.m3u8' in url else 'mpd')
     xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, liz)
 
 
@@ -446,41 +434,16 @@ def ListAtoZ():
 
 
 def ListGenres():
-    """List programmes based on alphabetical order.
+    """Creates a directory per Sounds category.
 
-    Only creates the corresponding directories for each character.
+    The /sounds/categories page stopped embedding the window.__PRELOADED_STATE__ blob this
+    scraped, so the menu was empty. The catalogue API lists the categories directly.
     """
-    genres = []
-    html = OpenURL('https://www.bbc.co.uk/sounds/categories')
-    match = re.search(r'window.__PRELOADED_STATE__ = (.*?);\s*</script>', html, re.DOTALL)
-    if match:
-        data = match.group(1)
-        json_data = json.loads(data)
-        # print(json_data)
-        if 'modules' in json_data:
-            if 'data' in json_data['modules']:
-                for type_id in json_data['modules']['data']:
-                    # print(type_id)
-                    if 'data' in type_id:
-                        for category in type_id['data']:
-                            # print(category)
-                            cat_name = []
-                            cat_image = []
-                            cat_url = []
-                            if 'titles' in category:
-                                cat_name = category['titles']['primary']
-                                if ('secondary' in category['titles'] and category['titles']['secondary'] is not None):
-                                    cat_name += ' - '+category['titles']['secondary']
-                                if ('tertiary' in category['titles'] and category['titles']['tertiary'] is not None):
-                                    cat_name += ' - '+category['titles']['tertiary']
-                            if 'image_url' in category:
-                                cat_image = category['image_url'].replace("{recipe}","624x624")
-                            if 'id' in category:
-                                cat_url = 'https://www.bbc.co.uk/sounds/category/'+category['id']
-                            # print(cat_name)
-                            # print(cat_image)
-                            # print(cat_url)
-                            AddMenuEntry(cat_name, cat_url, 137, cat_image, '', '')
+    for category in GetSounds('categories').get('data') or []:
+        if category.get('id') and category.get('title'):
+            AddMenuEntry(category['title'],
+                         'https://www.bbc.co.uk/sounds/category/' + category['id'],
+                         137, '', '', '')
 
 
 def ListLive():
@@ -684,50 +647,17 @@ def ListFollowing():
 
 
 def ListMostPopular():
-    html = OpenURL('http://www.bbc.co.uk/radio/popular')
+    """Lists the most played programmes.
 
-    programmes = re.split(r'<li class="(episode|clip) typical-list-item', html)
-    for programme in programmes:
+    BBC radio moved to Sounds and took /radio/popular with it - that page is now a 404, so this
+    listed nothing. The catalogue API ranks the whole catalogue by popularity.
+    """
+    page = GetSounds('programmes/playable?sort=popular&limit=%d' % RMS_PAGE_SIZE)
+    AddSoundsProgrammes(page.get('data') or [])
 
-        if not programme.startswith(" item-idx-"):
-            continue
-
-        programme_id = ''
-        programme_id_match = re.search(r'<a href="/programmes/(.*?)"', programme)
-        if programme_id_match:
-            programme_id = programme_id_match.group(1)
-
-        name = ''
-        name_match = re.search(r'<img src=".*?" alt="(.*?)"', programme)
-        if name_match:
-            name = name_match.group(1)
-
-        subtitle = ''
-        subtitle_match = re.search(r'<span class="subtitle">\s*(.+?)\s*</span>', programme)
-        if subtitle_match:
-            if subtitle_match.group(1).strip():
-                subtitle = "(%s)" % subtitle_match.group(1)
-
-        image = ''
-        image_match = re.search(r'<img src="(.*?)"', programme)
-        if image_match:
-            image = image_match.group(1)
-
-        station = ''
-        station_match = re.search(r'<span class="service_title">\s*(.+?)\s*</span>', programme)
-        if station_match:
-            station = station_match.group(1)
-
-        title = "[B]%s[/B] - %s %s" % (station, name, subtitle)
-
-        if programme_id and title and image:
-            url = "http://www.bbc.co.uk/radio/play/%s" % programme_id
-            CheckAutoplay(title, url, image, ' ', '')
-
-    #BUG: this should sort by original order but it doesn't (see http://trac.kodi.tv/ticket/10252)
-    xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_VIDEO_TITLE)
+    # the chart order is the point, so do not offer to re-sort it away by default
     xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_UNSORTED)
-
+    xbmcplugin.addSortMethod(int(sys.argv[1]), xbmcplugin.SORT_METHOD_VIDEO_TITLE)
 
 
 def Search(search_entered):
@@ -820,8 +750,59 @@ def GetAvailableStreams(name, url, iconimage, description):
         AddAvailableStreamsDirectory(name, stream_ids, iconimage, description)
 
 
+# The Sounds player plays a live station from a simulcast manifest published under this fixed
+# key, not from mediaselector - mediaselector 404s for a station id on every mediaset, and the old
+# as-hls-ww-live / as-dash-ww-live endpoints are 410 Gone.
+#
+# HLS rather than the DASH published beside it, deliberately: ffmpeg's dash demuxer advances past
+# a fragment it cannot fetch instead of waiting for it, so once playback reaches the live edge it
+# runs away from the stream and 404s every segment from there on. Its hls demuxer re-reads the
+# playlist and waits. Same station, same 25 seconds: hls 303KB, dash 44 bytes.
+LIVE_SIMULCAST = ('https://a.files.bbci.co.uk/ms6/live/3441A116-B12E-4D2F-ACA8-C1984642FA4B'
+                  '/audio/simulcast/hls/%s/pc_hd_abr_v2/aks/%s.m3u8')
+
+
+def ParseLiveStreams(channelname):
+    """The live simulcast stream for a station, in the best region that will serve us.
+
+    The uk variant carries 128k and 320k on top of 48k/96k and is refused outside the UK, so
+    fetching the master playlist is itself the region test.
+    """
+    for region in ('uk', 'nonuk'):
+        url = LIVE_SIMULCAST % (region, channelname)
+        try:
+            master = OpenRequest('get', url)
+        except Exception as e:
+            xbmc.log('No %s simulcast for %s: %r' % (region, channelname, e))
+            continue
+
+        bandwidths = sorted(int(b) for b in re.findall(r'BANDWIDTH=(\d+)', master))
+        if not bandwidths:
+            continue
+
+        # the master playlist is served worldwide; the media playlist behind it is not, so that
+        # is what tells us whether this region will actually play here
+        variants = [l.strip() for l in master.splitlines() if l.strip() and not l.startswith('#')]
+        try:
+            OpenRequest('get', urljoin(url, variants[0]))
+        except Exception as e:
+            xbmc.log('%s simulcast of %s is not playable from here: %r' % (region, channelname, e))
+            continue
+
+        # supplier 1 is Akamai, matching the "aks" service location in the url
+        return [(url, 'https', 1, 'hls', bandwidths[-1] // 1000)]
+
+    return []
+
+
 def ParseStreams(stream_id, jwt):
     retlist = []
+    # callers pass whatever ScrapeAvailableStreams found, which may be a list of version pids.
+    # Interpolated as-is that put "['p0pm0xpf']" in the url and mediaselector answered 400.
+    if isinstance(stream_id, (list, tuple)):
+        if not stream_id:
+            return retlist
+        stream_id = stream_id[0]
     # print('Parsing streams for PID:')
     # print(stream_id)
     # Open the page with the actual strem information and display the various available streams.
@@ -876,23 +857,35 @@ def ParseStreams(stream_id, jwt):
 
 
 def ScrapeAvailableStreams(url):
+    """The version pid(s) to ask mediaselector for, given a /sounds/play/<pid> url."""
     # Open page and retrieve the stream ID
     html = OpenURL(url)
-    stream_id_st = None
     # Search for standard programmes.
     stream_id_st = re.compile('"vpid":"(.+?)"').findall(html)
-    if not stream_id_st:
-        match = re.search(r'window.__PRELOADED_STATE__ = (.*?);\s*</script>', html, re.DOTALL)
-        if match:
-            data = match.group(1)
-            json_data = json.loads(data)
-            stream_id_st = json_data['programmes']['current']['id']
-            # print json.dumps(json_data, indent=2, sort_keys=True)
-        else:
-            dialog = xbmcgui.Dialog()
-            dialog.ok(translation(30400), translation(30412))
-            raise
-    return stream_id_st
+    if stream_id_st:
+        return stream_id_st
+
+    match = re.search(r'window.__PRELOADED_STATE__ = (.*?);\s*</script>', html, re.DOTALL)
+    if match:
+        return json.loads(match.group(1))['programmes']['current']['id']
+
+    # The Sounds page carries neither any more, so nothing played at all. The catalogue maps the
+    # episode pid - which is what our own listings put in the url - to the version pid that
+    # mediaselector wants.
+    pid = url.rstrip('/').rsplit('/', 1)[-1]
+    if ':' not in pid:
+        try:
+            playable = GetSounds('programmes/%s/playable' % pid)
+            if playable.get('id'):
+                return [playable['id']]
+        except Exception as e:
+            xbmc.log('Failed to look up the playable version of %s: %r' % (pid, e))
+
+    dialog = xbmcgui.Dialog()
+    dialog.ok(translation(30400), translation(30412))
+    # a bare raise here is itself an error ("No active exception to reraise"), which hid the real
+    # problem behind a traceback about the traceback
+    raise Exception(translation(30412))
 
 
 def CheckAutoplay(name, url, iconimage, plot, aired=None):

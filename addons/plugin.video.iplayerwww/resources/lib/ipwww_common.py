@@ -10,6 +10,7 @@ from requests.packages import urllib3
 #Below is required to get around an ssl issue
 urllib3.disable_warnings()
 import urllib
+from urllib.parse import urlsplit
 import html
 import codecs
 import time
@@ -81,7 +82,7 @@ def translation(id):
     return xbmcaddon.Addon(addonid).getLocalizedString(id)
 
 
-re_subtitles = re.compile('^\s*<p.*?begin=\"(.*?)(\.([0-9]+))?\"\s+.*?end=\"(.*?)(\.([0-9]+))?\"\s*>(.*?)</p>')
+re_subtitles = re.compile(r'^\s*<p.*?begin="(.*?)(\.([0-9]+))?"\s+.*?end="(.*?)(\.([0-9]+))?"\s*>(.*?)</p>')
 
 
 def ParseImageUrl(url):
@@ -180,13 +181,13 @@ def download_subtitles(url):
                     # If no style is found, we assume that first style should be applied.
                     style = styles[0][0]
                 # print("Style is "+style)
-                start_split = re.split('\.',start)
+                start_split = re.split(r'\.',start)
                 # print start_split
                 if(len(start_split)>1):
                     start_mil_f = start_split[1].ljust(3, '0')
                 else:
                     start_mil_f = "000"
-                end_split = re.split('\.',end)
+                end_split = re.split(r'\.',end)
                 if(len(end_split)>1):
                     end_mil_f = end_split[1].ljust(3, '0')
                 else:
@@ -269,6 +270,12 @@ cookie_jar = InitialiseCookieJar()
 
 
 def SignInBBCiD(cookies=cookie_jar):
+    username = ADDON.getSetting('bbc_id_username')
+    password = ADDON.getSetting('bbc_id_password')
+    if not username or not password:
+        xbmc.log('[ipwww_common] BBC iD is enabled but the username or password setting is empty')
+        return False
+
     with requests.Session() as session:
         session.headers = headers
         session.cookies = cookies
@@ -278,18 +285,32 @@ def SignInBBCiD(cookies=cookie_jar):
             # Being redirected to the main page: already signed in, or expired tokens have been refreshed
             return True
         match = re.search('action="([^"]+)"', resp.text)
-        # The link obtained by the regex refers to a url used by webbrowsers to post only the username.
-        # We skip that, and immediately post both username and password.
-        # Strip the path part from the link to obtain the query string
-        query_string = unescape(match[1][5:])
+        if match:
+            # The link obtained by the regex refers to a url used by webbrowsers to post only the
+            # username. We skip that, and immediately post both username and password.
+            # Strip the path part from the link to obtain the query string
+            query_string = unescape(match[1][5:])
+        else:
+            # No form on the page. BBC's current sign-in page is /auth/identifier/signin, a script
+            # bundle with no action attribute to scrape - but the form's query string was the only
+            # thing we wanted from it, and the redirect we just followed carries the same one
+            # (realm, clientId, nonce and the rest). Take it from there.
+            query_string = urlsplit(resp.url).query
+            if not query_string:
+                xbmc.log('[ipwww_common] No sign-in form and no query at %s (HTTP %s, %d bytes); '
+                         'cannot sign in' % (resp.url, resp.status_code, len(resp.content)))
+                return False
+            query_string = '?' + query_string
+            xbmc.log('[ipwww_common] No sign-in form at %s; using the query from the redirect'
+                     % resp.url)
         login_url = 'https://account.bbc.com/auth/password' + query_string
-        resp = session.post(login_url,
-                            data={'username': ADDON.getSetting('bbc_id_username'),
-                                  'password': ADDON.getSetting('bbc_id_password')})
+        resp = session.post(login_url, data={'username': username, 'password': password})
         # If sign in is successful the response should redirect several times and end up on
         # www.bbc.co.uk. The authentication cookies are set in the intermediate responses.
         # Authentication failures are redirected to account.bbc.com/auth.
         if not resp.url.startswith('https://www.bbc.co.uk'):
+            xbmc.log('[ipwww_common] Sign-in was refused: ended on %s (HTTP %s)'
+                     % (resp.url, resp.status_code))
             return False
 
         # Obtain, or refresh token cookies for domain .bbc.com
@@ -298,6 +319,8 @@ def SignInBBCiD(cookies=cookie_jar):
         # page is www.bbc.com or www.bbc.co.uk.
         resp = session.head('https://session.bbc.com/session', allow_redirects=True)
         if not resp.url.startswith('https://www.bbc.co'):
+            xbmc.log('[ipwww_common] Signed in, but the bbc.com token leg ended on %s (HTTP %s)'
+                     % (resp.url, resp.status_code))
             return False
 
     cookies.save(ignore_discard=True)
@@ -662,43 +685,43 @@ def CreateBaseDirectory(content_type):
     else:
         ShowLicenceWarning()
         if ADDON.getSetting("menu_video_highlights") == 'true':
-            AddMenuEntry((translation(30323)+translation(30300)), 'iplayer', 106,
+            AddMenuEntry(translation(30300), 'iplayer', 106,
                          icondir+'top_rated.png', '', '')
         if ADDON.getSetting("menu_video_channel_highlights") == 'true':
-            AddMenuEntry((translation(30323)+translation(30317)), 'url', 109,
+            AddMenuEntry(translation(30317), 'url', 109,
                          icondir+'top_rated.png', '', '')
         if ADDON.getSetting("menu_video_most_popular") == 'true':
-            AddMenuEntry((translation(30323)+translation(30301)), 'url', 105,
+            AddMenuEntry(translation(30301), 'url', 105,
                          icondir+'popular.png', '', '')
         if ADDON.getSetting("menu_video_az") == 'true':
-            AddMenuEntry((translation(30323)+translation(30302)), 'url', 102,
+            AddMenuEntry(translation(30302), 'url', 102,
                          icondir+'lists.png', '', '')
         if ADDON.getSetting("menu_video_channel_az") == 'true':
-            AddMenuEntry((translation(30323)+translation(30327)), 'url', 120,
+            AddMenuEntry(translation(30327), 'url', 120,
                          icondir+'lists.png', '', '')
         if ADDON.getSetting("menu_video_categories") == 'true':
-            AddMenuEntry((translation(30323)+translation(30303)), 'url', 103,
+            AddMenuEntry(translation(30303), 'url', 103,
                          icondir+'lists.png', '', '')
         if ADDON.getSetting("menu_video_search") == 'true':
-            AddMenuEntry((translation(30323)+translation(30304)), 'url', 104,
+            AddMenuEntry(translation(30304), 'url', 104,
                          icondir+'search.png', '', '')
         if ADDON.getSetting("menu_video_live") == 'true':
-            AddMenuEntry((translation(30323)+translation(30305)), 'url', 101,
+            AddMenuEntry(translation(30305), 'url', 101,
                          icondir+'tv.png', '', '')
         # if ADDON.getSetting("menu_video_red_button") == 'true':
-        #     AddMenuEntry((translation(30323)+translation(30328)), 'url', 118,
+        #     AddMenuEntry(translation(30328), 'url', 118,
         #                  icondir+'tv.png', '', '')
         if ADDON.getSetting("menu_video_uhd_trial") == 'true':
-            AddMenuEntry((translation(30323)+translation(30335)), 'url', 197,
+            AddMenuEntry(translation(30335), 'url', 197,
                          icondir+'tv.png', '', '')
         if ADDON.getSetting("menu_video_watching") == 'true':
-            AddMenuEntry((translation(30323)+translation(30306)), 'url', 107,
+            AddMenuEntry(translation(30306), 'url', 107,
                          icondir+'favourites.png', '', '')
         if ADDON.getSetting("menu_video_added") == 'true':
-            AddMenuEntry((translation(30323)+translation(30307)), 'url', 108,
+            AddMenuEntry(translation(30307), 'url', 108,
                          icondir+'favourites.png', '', '')
         if ADDON.getSetting("menu_video_recommendations") == 'true':
-            AddMenuEntry(translation(30323)+translation(30336), 'url', 198,
+            AddMenuEntry(translation(30336), 'url', 198,
                          icondir+'top_rated.png', '', '')
 
         if ADDON.getSetting("menu_radio_live") == 'true':
