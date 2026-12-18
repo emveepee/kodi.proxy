@@ -136,8 +136,16 @@ class CBC:
         url = f'{SELF_ASSERTED_LOGIN}?tx={tx_arg}&p={POLICY}'
         resp = sess.post(url, headers=headers, data=data)
         if not resp.status_code == 200:
-            log('Call to SelfAsserted fails', True)
+            log('Call to SelfAsserted fails: HTTP {}'.format(resp.status_code), True)
             return False
+        try:
+            body = resp.json()
+            log('SelfAsserted response: {}'.format(body))
+            if str(body.get('status', '200')) != '200':
+                log('SelfAsserted error: {}'.format(body.get('message', 'unknown')), True)
+                return False
+        except Exception:
+            pass
         return True
 
     @staticmethod
@@ -181,15 +189,20 @@ class CBC:
 
         resp = sess.get(SIGNIN_LOGIN, params=params, allow_redirects=False)
         if resp.status_code != 302:
-            log('Call to authorize fails', True)
+            log('sign_in returned HTTP {} (expected 302)'.format(resp.status_code), True)
+            log('sign_in body: {}'.format(resp.text[:500]), True)
             return None
 
-        url = urlparse(resp.headers['location'])
+        location = resp.headers.get('location', '')
+        log('sign_in redirect: {}'.format(location[:300]))
+        url = urlparse(location)
         frags = parse_qs(url.fragment)
+        if 'error' in frags:
+            log('sign_in error: {} — {}'.format(frags.get('error'), frags.get('error_description')), True)
         try:
             code = frags['code'][0]
         except KeyError:
-            log(f'Call to Authorize fails. Invalid user credentials?')
+            log('sign_in redirect had no code. Fragment keys: {}'.format(list(frags.keys())), True)
             return None
         return code
 
@@ -339,7 +352,7 @@ class CBC:
         if 'cbc$callSign' in item:
             labels['title'] = '{} {}'.format(item['cbc$callSign'], item['title'])
         else:
-            labels['title'] = item['title'].encode('utf-8')
+            labels['title'] = item['title']
 
         if 'cbc$show' in item:
             labels['tvshowtitle'] = item['cbc$show']
@@ -347,8 +360,8 @@ class CBC:
             labels['tvshowtitle'] = item['clearleap:series']
 
         if 'description' in item:
-            labels['plot'] = item['description'].encode('utf-8')
-            labels['plotoutline'] = item['description'].encode('utf-8')
+            labels['plot'] = item['description']
+            labels['plotoutline'] = item['description']
 
         if 'cbc$liveDisplayCategory' in item:
             labels['genre'] = item['cbc$liveDisplayCategory']

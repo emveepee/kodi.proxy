@@ -6,7 +6,11 @@ import json
 import socket
 
 from resources.lib.livechannels import LiveChannels
-from resources.lib.epg import get_iptv_epg
+try:
+    from resources.lib.epg import get_iptv_epg
+except ImportError:
+    def get_iptv_epg():
+        return {}
 
 
 class IPTVManager:

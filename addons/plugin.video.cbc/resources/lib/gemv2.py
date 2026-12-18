@@ -48,20 +48,14 @@ class GemV2:
 
     @staticmethod
     def get_episode(url):
-        """Get a Gem V2 episode by URL."""
+        """Get a Gem V2 episode by URL, with auth headers if available."""
         auth = loadAuthorization()
-
-        # if we have no authorization, return none to for the UI to authorize
-        if auth is None:
-            return None
-
         headers = {}
-        if 'token' in auth:
-            headers['Authorization'] = 'Bearer {}'.format(auth['token'])
-
-        if 'claims' in auth:
-            headers['x-claims-token'] = auth['claims']
-
+        if auth:
+            if 'token' in auth:
+                headers['Authorization'] = 'Bearer {}'.format(auth['token'])
+            if 'claims' in auth:
+                headers['x-claims-token'] = auth['claims']
         return GemV2.scrape_json(url, headers)
 
 
@@ -154,28 +148,55 @@ class GemV2:
         return None
     
     @staticmethod
-    def get_stream(id, app_code):
+    def get_stream(id, app_code, _headers=None):
         url = f'https://services.radio-canada.ca/media/meta/v1/index.ashx?appCode={app_code}&idMedia={id}&output=jsonObject'
-        jsObj = GemV2.scrape_json(url)
-        if jsObj['errorMessage'] is not None:
-            log(f'Error fetching {url}: {jsObj["errorMessage"]}')
+        jsObj = GemV2.scrape_json(url, _headers)
+        if jsObj is None or (jsObj.get('errorMessage') is not None):
+            # Try all known app_codes before falling back to auth headers
+            if app_code == 'gem':
+                log(f'app_code=gem failed for id={id}, retrying with medianet', True)
+                return GemV2.get_stream(id, 'medianet', _headers)
+            if app_code == 'medianet':
+                log(f'app_code=medianet failed for id={id}, retrying with medianetlive', True)
+                return GemV2.get_stream(id, 'medianetlive', _headers)
+            if _headers is None:
+                # All unauthenticated app_codes failed; retry with auth headers
+                # in case the meta endpoint requires authentication for premium VOD
+                auth = loadAuthorization()
+                if auth:
+                    auth_headers = {}
+                    if 'token' in auth:
+                        auth_headers['Authorization'] = 'Bearer {}'.format(auth['token'])
+                    if 'claims' in auth:
+                        auth_headers['x-claims-token'] = auth['claims']
+                    log(f'Retrying meta with auth headers for id={id}', True)
+                    return GemV2.get_stream(id, 'gem', auth_headers)
+            if jsObj is not None:
+                log(f'Stream error for id={id}: {jsObj.get("errorMessage")}')
             return None
         
         drm = None
         for at in jsObj['availableTechs']:
             if at['name'] == 'dash':
                 drm = at
-            elif at['name'] == 'hls' and drm == None:
+            elif at['name'] == 'hls' and drm is None:
                 # only use HLS if dash isn't available -- the new HLS cannot be played
                 drm = at
+
         log(drm)
         tech = drm['name']
         manifest_versions = drm['manifestVersions']
         mv = manifest_versions[-1] if manifest_versions is not None else 1
         url = f'https://services.radio-canada.ca/media/validation/v2/?appCode={app_code}&connectionType=hd&deviceType=multiams&idMedia={id}&multibitrate=true&output=json&tech={tech}&manifestType=desktop&manifestVersion={mv}'
-        retval = GemV2.get_episode(url)
+        # Try validation without auth first (free content); fall back to auth headers for premium
+        retval = GemV2.scrape_json(url)
+        if retval is None or retval.get('url') is None:
+            log(f'Unauthenticated validation failed for id={id} (errorCode={retval.get("errorCode") if retval else None}), retrying with auth headers', True)
+            retval = GemV2.get_episode(url)
         if retval is not None:
             retval['type'] = drm['name']
+            if retval.get('url') and '[token]' in retval['url']:
+                log(f'Validation returned [token] placeholder for id={id} params={retval.get("params")}', True)
         return retval
     
     @staticmethod

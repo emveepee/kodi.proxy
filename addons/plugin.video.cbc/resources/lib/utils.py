@@ -1,4 +1,5 @@
 """Utilities module."""
+import json
 import os
 import pickle
 from requests.utils import dict_from_cookiejar
@@ -47,6 +48,29 @@ def loadCookies():
         return None
 
     return None
+
+
+def get_credentials_file():
+    """Get the path to the credentials file (survives settings.json wipes)."""
+    try:
+        from xbmcvfs import translatePath
+        base = translatePath('special://userdata/addon_data/plugin.video.cbc')
+    except:
+        base = os.getcwd()
+    return os.path.join(base, 'credentials.json')
+
+
+def save_credentials(username, password):
+    with open(get_credentials_file(), 'w') as f:
+        json.dump({'username': username, 'password': password}, f)
+
+
+def load_credentials():
+    try:
+        with open(get_credentials_file(), 'r') as f:
+            return json.load(f)
+    except (IOError, ValueError):
+        return None
 
 
 def getAuthorizationFile():

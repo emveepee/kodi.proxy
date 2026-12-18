@@ -1,7 +1,8 @@
 """Default plugin module."""
 import os
 import json
-from urllib.parse import urlencode, parse_qsl
+import base64
+from urllib.parse import urlencode, parse_qsl, urlparse, parse_qs, quote, unquote
 
 import xbmc
 import xbmcplugin
@@ -12,10 +13,11 @@ import inputstreamhelper
 import routing
 
 from resources.lib.cbc import CBC
-from resources.lib.utils import log, getAuthorizationFile, get_cookie_file, get_iptv_channels_file
+from resources.lib.utils import log, getAuthorizationFile, get_cookie_file, get_iptv_channels_file, save_credentials, load_credentials
 from resources.lib.livechannels import LiveChannels
 from resources.lib.gemv2 import GemV2
 from resources.lib.iptvmanager import IPTVManager
+from resources.lib.listutils import should_sort, sort_key, make_buckets, BUCKET_THRESHOLD
 
 getString = xbmcaddon.Addon().getLocalizedString
 LIVE_CHANNELS = getString(30004)
@@ -31,14 +33,15 @@ def authorize():
     prog.create(getString(30001))
     cbc = CBC()
 
-    username = xbmcaddon.Addon().getSetting("username")
-    if len(username) == 0:
-        username = None
-
-    password = xbmcaddon.Addon().getSetting("password")
-    if len(password) == 0:
-        password = None
-        username = None
+    creds = load_credentials()
+    if creds:
+        username = creds.get('username') or None
+        password = creds.get('password') or None
+    else:
+        username = xbmcaddon.Addon().getSetting("username") or None
+        password = xbmcaddon.Addon().getSetting("password") or None
+        if not username or not password:
+            username = password = None
 
     if not cbc.azure_authorize(username, password, prog.update):
         log('(authorize) unable to authorize', True)
@@ -50,30 +53,57 @@ def authorize():
     return True
 
 
+@plugin.route('/login')
+def login():
+    """Save CBC credentials to settings for headless use."""
+    creds = load_credentials() or {}
+    username = xbmcgui.Dialog().input('CBC Email', defaultt=creds.get('username', ''))
+    if not username:
+        return
+    password = xbmcgui.Dialog().input('CBC Password')
+    if not password:
+        return
+    save_credentials(username, password)
+    log('Credentials saved.', True)
+
+
 def play(labels, image, data):
     """Play the stream using the configured player."""
     if not data or not 'url' in data:
-        xbmcgui.Dialog().ok(getString(30010), getString(30011))
+        log('Stream URL not available — signaling failure to proxy.', True)
+        xbmcplugin.setResolvedUrl(plugin.handle, False, xbmcgui.ListItem())
         return
 
-    (lic, tok) = GemV2.get_stream_drm(data)
     is_helper = None
     mime = None
     drm = None
+    lic = None
+    tok = None
     if data['type'] == 'hls':
         is_helper = inputstreamhelper.Helper('hls')
     elif data['type'] == 'dash':
         drm = 'com.widevine.alpha'
         is_helper = inputstreamhelper.Helper('mpd', drm=drm)
         mime = 'application/dash+xml'
+        (lic, tok) = GemV2.get_stream_drm(data)
 
     if is_helper is None:
-        xbmcgui.Dialog().ok(getString(30027), getString(30027))
+        log(f'No inputstream helper for type {data["type"]} — signaling failure.', True)
+        xbmcplugin.setResolvedUrl(plugin.handle, False, xbmcgui.ListItem())
         return
     
     if is_helper.check_inputstream():
         url = data['url']
-        play_item = xbmcgui.ListItem(path=url)
+        if data['type'] == 'hls':
+            # ffmpeg's HLS demuxer strips query params when resolving relative variant URLs.
+            # Akamai requires the hdnea token on every request (variants, segments).
+            # Pass it as a Cookie header via Kodi's pipe URL format so mpv forwards it to all sub-requests.
+            qs = parse_qs(urlparse(url).query, keep_blank_values=True)
+            if 'hdnea' in qs:
+                cookie = 'hdnea=' + qs['hdnea'][0]
+                url = url + '|Cookie=' + quote(cookie, safe='')
+        label = labels.get('title', '') if labels else ''
+        play_item = xbmcgui.ListItem(label, path=url)
         play_item.setInfo(type="Video", infoLabels=labels)
         if mime:
             play_item.setMimeType(mime)
@@ -83,6 +113,9 @@ def play(labels, image, data):
             play_item.setProperty('inputstream', is_helper.inputstream_addon)
         else:
             play_item.setProperty('inputstreamaddon', is_helper.inputstream_addon)
+
+        manifest_type = 'hls' if data['type'] == 'hls' else 'mpd'
+        play_item.setProperty('inputstream.adaptive.manifest_type', manifest_type)
 
         if drm:
             play_item.setProperty('inputstream.adaptive.license_type', drm)
@@ -162,12 +195,24 @@ def live_channels_add_only(station):
 
 @plugin.route('/channels/play')
 def play_live_channel():
-    labels = dict(parse_qsl(plugin.args['labels'][0])) if 'labels' in plugin.args else None
-    data = GemV2.get_stream(plugin.args['id'][0], plugin.args['app_code'][0])
-    if not data or not 'url' in data:
-        log('Failed to get stream URL, attempting to authorize.')
+    if 'labels' in plugin.args:
+        raw = plugin.args['labels'][0]
+        try:
+            labels = json.loads(base64.urlsafe_b64decode(raw + '==').decode())
+        except Exception:
+            labels = dict(parse_qsl(raw))
+    else:
+        labels = None
+    app_code = plugin.args['app_code'][0] if 'app_code' in plugin.args else 'gem'
+    data = GemV2.get_stream(plugin.args['id'][0], app_code)
+    if not data or 'url' not in data or not data.get('url'):
+        auth_file = getAuthorizationFile()
+        if os.path.exists(auth_file):
+            log('Stream failed with existing auth — token may be expired, re-authorizing.', True)
+            os.remove(auth_file)
+        log('Attempting authorization.', True)
         if authorize():
-            data = GemV2.get_stream(plugin.args['id'][0], plugin.args['app_code'][0])
+            data = GemV2.get_stream(plugin.args['id'][0], app_code)
     return play(labels, plugin.args['image'][0] if 'image' in plugin.args else None, data)
 
 @plugin.route('/channels')
@@ -191,9 +236,10 @@ def live_channels_menu():
             (getString(30016), 'RunPlugin({})'.format(plugin.url_for(live_channels_remove, callsign))),
             (getString(30017), 'RunPlugin({})'.format(plugin.url_for(live_channels_add_only, callsign))),
         ])
+        labels_b64 = base64.urlsafe_b64encode(json.dumps(labels).encode()).rstrip(b'=').decode()
         xbmcplugin.addDirectoryItem(plugin.handle,
                                     plugin.url_for(play_live_channel, id=channel['idMedia'], app_code='medianetlive',
-                                                   labels=urlencode(labels), image=image), item, False)
+                                                   labels=labels_b64, image=image, _play=1), item, False)
     xbmcplugin.endOfDirectory(plugin.handle)
 
 
@@ -206,32 +252,62 @@ def search():
     xbmcplugin.endOfDirectory(handle)
 
 
-@plugin.route('/gem/layout/<path:path>')
-def layout_menu(path):
-    """Populate the menu with featured items."""
-    handle = plugin.handle
-    xbmcplugin.setContent(handle, 'videos')
-    items = GemV2.get_format(path)
+BUCKET_SEG = '/__bucket__/'
 
-    # GEM's show list are not alphabetical and at best random. Sections
-    # are usually in a logical order with important things first (like
-    # the olympic)
-    if not GemV2.has_playable(items) and not path.startswith('section/'):
-        xbmcplugin.addSortMethod(handle, xbmcplugin.SORT_METHOD_LABEL)
 
-    for f in items:
-        n = GemV2.normalized_format_item(f)
-        p = GemV2.normalized_format_path(f, path)
+def _add_normalized_pairs(handle, pairs, parent_path):
+    """Add a list of (n, p) pairs as directory items."""
+    for n, p in pairs:
         item = xbmcgui.ListItem(n['label'])
         if 'art' in n:
             item.setArt(n['art'])
         item.setInfo(type="Video", infoLabels=n['info_labels'])
         if n['playable']:
             item.setProperty('IsPlayable', 'true')
-            url = plugin.url_for(play_live_channel, id=p, app_code=n['app_code'])
+            labels_b64 = base64.urlsafe_b64encode(json.dumps(n['info_labels']).encode()).rstrip(b'=').decode()
+            url = plugin.url_for(play_live_channel, id=p, app_code=n['app_code'], labels=labels_b64, _play=1)
         else:
             url = plugin.url_for(layout_menu, p)
         xbmcplugin.addDirectoryItem(handle, url, item, not n['playable'])
+
+
+def _normalize_path(path, parent_path):
+    """Normalize and sort format items for the given API path."""
+    items = GemV2.get_format(path)
+    pairs = [(GemV2.normalized_format_item(f), GemV2.normalized_format_path(f, parent_path)) for f in items]
+    return pairs
+
+
+@plugin.route('/gem/layout/<path:path>')
+def layout_menu(path):
+    """Populate the menu with featured items."""
+    handle = plugin.handle
+    xbmcplugin.setContent(handle, 'videos')
+
+    if BUCKET_SEG in path:
+        parent_path, bucket_label = path.split(BUCKET_SEG, 1)
+        bucket_label = unquote(bucket_label)
+        pairs = _normalize_path(parent_path, parent_path)
+        pairs = sorted(pairs, key=lambda x: sort_key(x[0]))
+        bucket_map = dict(make_buckets(pairs))
+        _add_normalized_pairs(handle, bucket_map.get(bucket_label, []), parent_path)
+        xbmcplugin.endOfDirectory(handle)
+        return
+
+    items = GemV2.get_format(path)
+    pairs = [(GemV2.normalized_format_item(f), GemV2.normalized_format_path(f, path)) for f in items]
+
+    if should_sort([n for n, _ in pairs], path):
+        pairs = sorted(pairs, key=lambda x: sort_key(x[0]))
+        if len(pairs) > BUCKET_THRESHOLD:
+            for bucket_label, _ in make_buckets(pairs):
+                folder_item = xbmcgui.ListItem(bucket_label)
+                url = plugin.url_for(layout_menu, f'{path}{BUCKET_SEG}{bucket_label}')
+                xbmcplugin.addDirectoryItem(handle, url, folder_item, True)
+            xbmcplugin.endOfDirectory(handle)
+            return
+
+    _add_normalized_pairs(handle, pairs, path)
     xbmcplugin.endOfDirectory(handle)
 
 
@@ -253,5 +329,4 @@ def main_menu():
     xbmcplugin.endOfDirectory(handle)
 
 
-if __name__ == '__main__':
-    plugin.run()
+plugin.run()
