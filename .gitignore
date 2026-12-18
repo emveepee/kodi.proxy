@@ -1,9 +1,44 @@
+# --- runtime state -----------------------------------------------------------
 __pycache__/
 *.pyc
 *.pyo
 .env
 .env2
-addon_data/*
-addons/*
 temp/*
 tmp/*
+art_cache/
+
+# --- account data: NEVER COMMIT ----------------------------------------------
+# Everything the proxy writes per addon lives here: settings.json (which holds
+# whatever passwords and tokens the addon has been given), session cookies and
+# token stores. This whole tree is generated - it is never part of a release.
+addon_data/
+
+# Some addons default to writing their account data INSIDE their own folder
+# rather than into addon_data/. That is being fixed addon by addon (see
+# docs/addons/), but until every one is done these patterns stop a working copy
+# of an addon from carrying credentials into a commit.
+addons/*/addon_data/
+**/credentials.json
+**/accounts.lst
+**/accounts.lst.*
+**/msl_data.json
+**/*session*.json
+**/device_esn.txt
+**/settings.db
+**/*.cookies
+NFAuthentication.key
+*.pfx
+
+# --- working files, kept in the staging copy ---------------------------------
+*.log
+*.log.*
+logcat
+*.ts
+*.bak
+*.bak-*
+*.orig
+*.rej
+
+# build output
+dist/

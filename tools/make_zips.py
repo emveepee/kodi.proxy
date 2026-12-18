@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Build the release zips: the proxy on its own, and one zip per addon.
+
+A user should never have to take the whole repository. `kodi.proxy-<ver>.zip`
+holds the proxy and nothing else; each `<addon.id>-<version>.zip` holds one
+addon, laid out the way Kodi's "install from zip" expects - the addon's own
+folder at the root of the archive - so the same file works both through the
+proxy and in a real Kodi.
+
+    python tools/make_zips.py              # everything, into dist/
+    python tools/make_zips.py plugin.video.cbc   # just these
+
+Account data is excluded by pattern, not by trust: see SKIP_NAMES. A zip is
+refused outright if a credential file slips through, because publishing one is
+not an error you get to undo.
+"""
+import os
+import sys
+import zipfile
+import xml.etree.ElementTree as ET
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIST = os.path.join(ROOT, 'dist')
+
+# The proxy itself. Everything else in the tree is an addon, a doc or a tool.
+CORE = ['proxy.py', 'proxy', 'server.py', 'channels.py', 'config.ini',
+        'iptv_merge.m3u8.sh', 'tv_grab_iptv_merge', 'tvh.sh', 'README.md', 'lib', 'docker']
+
+SKIP_DIRS = {'__pycache__', '.git', '.github', '.vs', '.vscode', '.claude',
+             'addon_data', 'tests', 'patch10'}
+
+# Names that mean account data, wherever they turn up.
+SKIP_NAMES = {'credentials.json', 'accounts.lst', 'msl_data.json', 'device_esn.txt',
+              'settings.db', 'settings.json', 'settings.xml', 'nfauthentication.key'}
+
+SKIP_EXT = {'.pyc', '.pyo', '.log', '.ts', '.orig', '.rej', '.pfx'}
+
+# Artwork. Nothing here needs it: the proxy hands artwork URLs to its client and
+# caches them at runtime, and a client draws its own. Icons and fanart are the
+# bulk of most addon zips, so they are left out of the repository entirely - not
+# merely out of the archives - and an addon installs and runs without them.
+ART_EXT = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg', '.ico'}
+
+
+def suspicious(name):
+    low = name.lower()
+    if low in SKIP_NAMES:
+        return True
+    if 'session' in low and low.endswith('.json'):
+        return True
+    if low.endswith('.cookies') or '.bak' in low:
+        return True
+    ext = os.path.splitext(low)[1]
+    return ext in SKIP_EXT or ext in ART_EXT
+
+
+def walk(base):
+    """Every file under base worth shipping, as (absolute, relative-to-base)."""
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for fn in filenames:
+            if suspicious(fn):
+                continue
+            full = os.path.join(dirpath, fn)
+            yield full, os.path.relpath(full, base)
+
+
+def write_zip(path, members):
+    os.makedirs(DIST, exist_ok=True)
+    for _, arc in members:
+        if suspicious(os.path.basename(arc)):
+            raise SystemExit('refusing to write %s: %s looks like account data' % (path, arc))
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        for full, arc in members:
+            z.write(full, arc)
+    print('%-44s %6.1f KiB  %d files' % (os.path.basename(path),
+                                        os.path.getsize(path) / 1024.0, len(members)))
+
+
+def addon_version(addon_dir):
+    try:
+        return ET.parse(os.path.join(addon_dir, 'addon.xml')).getroot().get('version') or '0.0.0'
+    except Exception:
+        return None
+
+
+def build_addon(addon_id):
+    base = os.path.join(ROOT, 'addons', addon_id)
+    ver = addon_version(base)
+    if ver is None:
+        print('skip %s: no readable addon.xml' % addon_id)
+        return
+    members = [(f, os.path.join(addon_id, rel)) for f, rel in walk(base)]
+    write_zip(os.path.join(DIST, '%s-%s.zip' % (addon_id, ver)), members)
+
+
+def build_core():
+    ver = '0.0.0'
+    try:
+        import subprocess
+        ver = subprocess.check_output(['git', 'describe', '--tags', '--always'],
+                                      cwd=ROOT, stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        pass
+    members = []
+    for item in CORE:
+        full = os.path.join(ROOT, item)
+        if os.path.isdir(full):
+            members += [(f, os.path.join('kodi.proxy', item, rel)) for f, rel in walk(full)]
+        elif os.path.isfile(full):
+            members.append((full, os.path.join('kodi.proxy', item)))
+    write_zip(os.path.join(DIST, 'kodi.proxy-%s.zip' % ver), members)
+
+
+def main(argv):
+    if argv:
+        for a in argv:
+            build_addon(a)
+        return
+    build_core()
+    addons = os.path.join(ROOT, 'addons')
+    if os.path.isdir(addons):
+        for d in sorted(os.listdir(addons)):
+            if os.path.isfile(os.path.join(addons, d, 'addon.xml')):
+                build_addon(d)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])
