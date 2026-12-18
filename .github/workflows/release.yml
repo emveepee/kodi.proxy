@@ -45,9 +45,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # --generate-notes diffs against the previous release. There isn't one for
+          # the first tag, so it would walk the whole history - every commit of the
+          # upstream project included - and produce a release body nobody will read.
+          if [ -n "$(gh release list --limit 1)" ]; then
+            notes=(--generate-notes)
+          else
+            notes=(--notes 'First release of the zips: the proxy, and one archive per addon.
+          Take kodi.proxy-*.zip plus only the addons you want - each one is documented
+          under docs/addons, including the account it needs.')
+          fi
+
           # create the release on the first run for this tag, then upload into it on
           # any re-run, so a rebuilt zip replaces the old asset rather than failing
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes dist/*.zip \
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" "${notes[@]}" dist/*.zip \
             || gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
 
       - name: Keep them as an artifact when run by hand
