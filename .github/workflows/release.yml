@@ -8,6 +8,13 @@
 
 name: Release zips
 
+# Without this a run is titled after the head commit's first line, which for a tag
+# is whatever happened to be committed last and says nothing about the release.
+# The tag's annotation is not available here - run-name is evaluated before any
+# step runs, so nothing has read the repository yet - but the tag name is, and it
+# is the more useful title anyway.
+run-name: ${{ github.ref_type == 'tag' && format('Release {0}', github.ref_name) || 'Build zips' }}
+
 on:
   push:
     tags:
