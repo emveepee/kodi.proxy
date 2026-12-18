@@ -54,8 +54,11 @@ and never part of a release zip. An addon that writes credentials inside its own
 
 ## Installing an addon
 
-Take `<addon.id>-<version>.zip` from the release and unpack it into `addons/`, so the
-addon's own folder sits at `addons/<addon.id>/`. There is no second addon to chase: the
+Take `<addon.id>-<version>-kodiproxy.zip` from the release and unpack it into `addons/`, so
+the addon's own folder sits at `addons/<addon.id>/`. The `-kodiproxy` says the zip was built
+here rather than by the addon's own author, whose zip of the same version is a different
+file; the version inside is untouched, so Kodi still reports whatever upstream declared -
+`1.2.3+matrix.1` where the name says `1.2.3`. There is no second addon to chase: the
 `script.module.*` an addon declares are shipped inside `kodi.proxy.zip`, because an addon
 whose required dependency is missing refuses to start at all. **Needs installed alongside
 it** on each page lists only pip packages, where there are any.

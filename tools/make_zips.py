@@ -97,6 +97,26 @@ def addon_version(addon_dir):
         return None
 
 
+# Marks a zip as built here. Without it these filenames collide with upstream's
+# own: ours would be plugin.video.amazon-test-1.2.3.zip, and so is Sandmann79's
+# release of the same version - a different zip, since ours carries local changes.
+BUILD_TAG = 'kodiproxy'
+
+
+def file_version(ver):
+    """The version as a filename: 1.2.3+matrix.1 -> 1.2.3-kodiproxy.
+
+    Everything after '+' is semver build metadata, and Kodi's addons use it to say
+    which Kodi a release was packaged for - matrix is Kodi 19. It is noise in a list
+    of downloads, so it comes out, and -kodiproxy goes on so the name cannot be
+    mistaken for the upstream zip it is built from.
+
+    addon.xml is untouched either way: that is the version Kodi reads, and it stays
+    exactly as upstream wrote it, so nothing here diverges from the original.
+    """
+    return '%s-%s' % (ver.split('+', 1)[0] or ver, BUILD_TAG)
+
+
 def build_addon(addon_id):
     base = os.path.join(ROOT, 'addons', addon_id)
     ver = addon_version(base)
@@ -104,7 +124,7 @@ def build_addon(addon_id):
         print('skip %s: no readable addon.xml' % addon_id)
         return
     members = [(f, os.path.join(addon_id, rel)) for f, rel in walk(base)]
-    write_zip(os.path.join(DIST, '%s-%s.zip' % (addon_id, ver)), members)
+    write_zip(os.path.join(DIST, '%s-%s.zip' % (addon_id, file_version(ver))), members)
 
 
 def build_core():

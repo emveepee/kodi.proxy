@@ -16,8 +16,10 @@ only the ones you want:
 
 - `kodi.proxy-<version>.zip` - the proxy, with the `script.module.*` stubs every addon
   here depends on, so one zip is enough to start
-- `<addon.id>-<version>.zip` - one addon, laid out the way Kodi's *install from zip*
-  expects, so the same file works through the proxy or in a real Kodi
+- `<addon.id>-<version>-kodiproxy.zip` - one addon, laid out the way Kodi's *install from
+  zip* expects, so the same file works through the proxy or in a real Kodi. `-kodiproxy`
+  marks it as built here: an addon's own author publishes a zip of the same version, and
+  this is not that file. What is inside declares the upstream version unchanged
 
 Take the proxy plus only the addons you actually want. No addon needs a second addon
 fetched to satisfy it; some need a pip package, named in that addon's page under
