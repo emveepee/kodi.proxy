@@ -36,6 +36,9 @@ repository if you want them.
 Playback needs no account. Sign-in is only for the personal rows - Continue Watching,
 Watchlist and Recommendations.
 
+Confirmed working: a user in the UK has signed in with their own BBC account. Upstream's own
+developers run without an account, so this path gets little exercise there.
+
 ```
 python proxy.py settings plugin.video.iplayerwww bbc_id_enabled=true bbc_id_username=you@example.com bbc_id_password=-
 ```
@@ -70,8 +73,6 @@ posting blank credentials to BBC iD and returning an unexplained error.
 - **Radio Watchlist** and **Radio Following** return nothing, so they appear as empty rows.
   BBC removed the pages they scraped, and the replacement API needs a signed-in Sounds
   session the addon does not establish.
-- Sign-in has had little real-world testing; the upstream developers' own setups run without
-  an account.
 - Live and catch-up are served as **HLS** deliberately. ffmpeg's DASH demuxer advances past
   a fragment it cannot fetch instead of waiting, so it runs away from a live edge and never
   recovers - on BBC Two that was 26s of playback followed by a 404 every half second. A
