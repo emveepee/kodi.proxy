@@ -1,48 +1,53 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
+import os
 import time
 from os.path import join as OSPJoin
-
-import xbmcvfs
 
 
 def getConfig(cfile, defvalue=''):
     cfgfile = OSPJoin(getConfig.configPath, cfile)
-
-    value = ''
-    if xbmcvfs.exists(cfgfile):
-        f = xbmcvfs.File(cfgfile, 'r')
-        value = f.read()
-        f.close()
-
-    return value if value else defvalue
+    if os.path.exists(cfgfile):
+        with open(cfgfile, 'r', encoding='utf-8') as f:
+            value = f.read()
+        return value if value else defvalue
+    return defvalue
 
 def writeConfig(cfile, value):
     cfgfile = OSPJoin(writeConfig.configPath, cfile)
-    cfglockfile = OSPJoin(writeConfig.configPath, cfile + '.lock')
+    cfglockfile = cfgfile + '.lock'
 
-    if not xbmcvfs.exists(writeConfig.configPath):
-        xbmcvfs.mkdirs(writeConfig.configPath)
+    os.makedirs(writeConfig.configPath, exist_ok=True)
 
     while True:
-        if not xbmcvfs.exists(cfglockfile):
-            l = xbmcvfs.File(cfglockfile, 'w')
-            l.write(str(time.time()))
-            l.close()
+        if not os.path.exists(cfglockfile):
+            with open(cfglockfile, 'w', encoding='utf-8') as l:
+                l.write(str(time.time()))
             if value == '':
-                xbmcvfs.delete(cfgfile)
+                if os.path.exists(cfgfile):
+                    os.remove(cfgfile)
             else:
-                f = xbmcvfs.File(cfgfile, 'w')
-                f.write(value.__str__())
-                f.close()
-            xbmcvfs.delete(cfglockfile)
+                # Write via a temp file + atomic replace. The lock above is
+                # advisory (check-then-create), so two processes can still write
+                # concurrently; writing in place lets a shorter payload leave the
+                # tail of a longer one behind, producing a file that parses and
+                # then has trailing bytes ("Extra data" from json.loads).
+                tmpfile = f'{cfgfile}.{os.getpid()}.tmp'
+                with open(tmpfile, 'w', encoding='utf-8') as f:
+                    f.write(str(value))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmpfile, cfgfile)
+            os.remove(cfglockfile)
             return True
         else:
-            l = xbmcvfs.File(cfglockfile)
-            modified = float('0'+l.read())
-            l.close()
+            try:
+                with open(cfglockfile, 'r', encoding='utf-8') as l:
+                    modified = float('0' + l.read())
+            except OSError:
+                modified = 0
             if time.time() - modified > 0.1:
-                xbmcvfs.delete(cfglockfile)
+                os.remove(cfglockfile)
 
 def langSettings(config_id):
     from .common import Globals

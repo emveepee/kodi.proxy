@@ -69,14 +69,12 @@ def addDir(name, mode='', url='', infoLabels=None, opt='', catalog='Browse', cm=
 
     item = ListItem_InfoTag(name)
     item.setProperty('IsPlayable', 'false')
-    item.setArt({'fanart': fanart, 'poster': poster, 'icon': thumb, 'thumb': thumb})
+    item.setArt({'fanart': fanart, 'poster': poster, 'icon': thumb, 'thumb': thumb, 'tvshow.poster': poster})
 
     if infoLabels:
-        item.set_Info('Video', infoLabels)
+        item.set_Info('video', infoLabels)
         if 'totalseasons' in infoLabels:
             item.setProperty('totalseasons', str(infoLabels['totalseasons']))
-        if 'poster' in infoLabels:
-            item.setArt({'tvshow.poster': infoLabels['poster']})
 
     if cm:
         item.addContextMenuItems(cm)
@@ -93,14 +91,11 @@ def addVideo(name, asin, infoLabels, cm=None, export=False):
     poster = infoLabels.get('poster', thumb)
 
     item = ListItem_InfoTag(name)
-    item.setArt({'fanart': fanart, 'poster': poster, 'thumb': thumb})
+    item.setArt({'fanart': fanart, 'poster': poster, 'thumb': thumb, 'tvshow.poster': poster})
     item.setProperty('IsPlayable', 'true')  # always true, to view watched state
 
     if 'audiochannels' in infoLabels:
         item.add_StreamInfo('audio', {'codec': 'ac3', 'channels': int(infoLabels['audiochannels'])})
-
-    if 'poster' in infoLabels.keys():
-        item.setArt({'tvshow.poster': infoLabels['poster']})
 
     if infoLabels.get('TrailerAvailable'):
         infoLabels['trailer'] = url + '&trailer=1&selbitrate=0'
@@ -118,9 +113,9 @@ def addVideo(name, asin, infoLabels, cm=None, export=False):
     else:
         cm = cm if cm else []
         cm.insert(0, (getString(30101), 'Action(ToggleWatched)'))
-        item.set_Info('Video', infoLabels)
+        item.set_Info('video', infoLabels)
         item.addContextMenuItems(cm)
-        url += '&selbitrate=' + bitrate
+        url += '&selbitrate=' + bitrate + '&_play=1'
         xbmcplugin.addDirectoryItem(_g.pluginhandle, url, item, isFolder=False)
 
 

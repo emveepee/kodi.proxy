@@ -31,6 +31,47 @@ class PrimeVideo(Singleton):
     _videodataCache = None  # Video data cache file name
     _separator = '/'  # Virtual path separator
 
+    # Listing entries that are dead ends from this client: "Shop:" rows are
+    # purchase-only, and the channel rows and Subscriptions menu need a Prime
+    # Video Channel subscription the account doesn't hold (every title in them
+    # comes back entitlementType=Unentitled). Matched on title because Amazon
+    # only marks entitlement per-title, not per-row.
+    _deadRow = re.compile(r'^Shop:\s'
+                          r'|\bwith subscriptions\b'
+                          r'|^[^:]{1,24} Channel:\s'
+                          r'|^Subscriptions$', re.I)
+
+    @staticmethod
+    def _CuesUnentitled(cues):
+        """ True/False from an entitlementCues or messages block, None when it says nothing.
+            "Included with Prime" and "Free with ads from …" come as Entitled/ENTITLED_ICON;
+            a channel or purchase offer as Unentitled and/or OFFER_ICON. """
+        if not isinstance(cues, dict):
+            return None
+        et = str(cues.get('entitlementType') or '').lower()
+        icon = (cues.get('focusMessage') or {}).get('icon') if isinstance(cues.get('focusMessage'), dict) else None
+        if et == 'unentitled' or icon == 'OFFER_ICON':
+            return True
+        if et == 'entitled' or icon == 'ENTITLED_ICON':
+            return False
+        return None
+
+    @classmethod
+    def _IsUnentitled(cls, state, gti):
+        """ Entitlement of one title on a detail page, from state['action'][('atf'|'btf')][gti]['messages'] """
+        action = state.get('action') if isinstance(state, dict) else None
+        if not isinstance(action, dict):
+            return None
+        for part in ('atf', 'btf'):
+            a = action.get(part)
+            if isinstance(a, dict) and isinstance(a.get(gti), dict):
+                r = cls._CuesUnentitled(a[gti].get('messages'))
+                if r is not None:
+                    return r
+        if isinstance(action.get(gti), dict):
+            return cls._CuesUnentitled(action[gti].get('messages'))
+        return None
+
     def __init__(self, globalsInstance, settingsInstance):
         self._g = globalsInstance
         self._s = settingsInstance
@@ -56,21 +97,64 @@ class PrimeVideo(Singleton):
         self._home_path = getConfig('home', 'root')
         self._LoadCache()
 
+    @staticmethod
+    def _AtomicWrite(path, mode, writer, **kwargs):
+        """ Serialise to a temp file, then swap it in with an atomic replace.
+
+        Browses arrive as concurrent processes, so several of them flush these
+        caches at once. Writing in place lets a reader pick up a half-written
+        file, and the reader's recovery path then races the writer over the
+        delete, which on Windows raises rather than tidying up.
+        """
+        import os
+
+        tmp = f'{path}.{os.getpid()}.tmp'
+        try:
+            with open(tmp, mode, **kwargs) as fp:
+                writer(fp)
+                fp.flush()
+                os.fsync(fp.fileno())
+            # A concurrent reader can briefly hold the target open, which
+            # blocks the swap on Windows; the file is short-lived, so retry.
+            for attempt in range(5):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except OSError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.1)
+        finally:
+            if os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+
     def _Flush(self, bFlushCacheData=True, bFlushVideoData=False):
         """ Cache catalog and video data """
 
         if bFlushCacheData:
-            with open(self._catalogCache, 'wb+') as fp:
-                pickle.dump(self._catalog, fp, -1)
+            self._AtomicWrite(self._catalogCache, 'wb', lambda fp: pickle.dump(self._catalog, fp, -1))
         if bFlushVideoData:
-            with open(self._videodataCache, 'w+') as fp:
-                bPretty = self._s.logging
-                json.dump(self._videodata, fp, indent=2 if bPretty else None, separators=None if bPretty else (',', ':'), sort_keys=True)
+            bPretty = self._s.logging
+            self._AtomicWrite(self._videodataCache, 'w',
+                              lambda fp: json.dump(self._videodata, fp, indent=2 if bPretty else None,
+                                                   separators=None if bPretty else (',', ':'), sort_keys=True))
 
     def _LoadCache(self):
         """ Load cached catalog and video data """
         from os.path import join as OSPJoin
         from xbmcvfs import exists, delete
+
+        def discard(cachefile):
+            # Another process may be rewriting or have already removed the file,
+            # in which case the delete raises. Losing the cache costs a refetch;
+            # letting it propagate kills the browse outright.
+            try:
+                delete(cachefile)
+            except OSError:
+                pass
 
         self._catalogCache = OSPJoin(self._g.DATA_PATH, f'PVCatalog{self._g.MarketID}.pvcp')
         self._videodataCache = OSPJoin(self._g.DATA_PATH, f'PVVideoData{self._g.MarketID}.pvdp')
@@ -84,7 +168,7 @@ class PrimeVideo(Singleton):
                 self._videodata = data
             except:
                 Log(f'Removing corrupted cache file “{self._videodataCache}”', Log.DEBUG)
-                delete(self._videodataCache)
+                discard(self._videodataCache)
                 self._g.dialog.notification('Corrupted video cache', 'Unable to load the video cache data', xbmcgui.NOTIFICATION_ERROR)
 
         if exists(self._catalogCache):
@@ -95,7 +179,7 @@ class PrimeVideo(Singleton):
                     self._catalog = cached
             except:
                 Log(f'Removing corrupted cache file “{self._catalogCache}”', Log.DEBUG)
-                delete(self._catalogCache)
+                discard(self._catalogCache)
                 self._g.dialog.notification('Corrupted catalog cache', 'Unable to load the catalog cache data', xbmcgui.NOTIFICATION_ERROR)
 
     def _BeautifyText(self, title):
@@ -486,7 +570,13 @@ class PrimeVideo(Singleton):
 
             # Populate children list with empty references
             nodeName = breadcrumb[-1]
-            if (nodeName in self._videodata) and ('children' in self._videodata[nodeName]):
+            # Opened a season (or movie) the account isn't entitled to - its detail page was
+            # parsed just now by _TraverseCatalog. Every episode in it would fail to play.
+            # Empty the folder rather than return, so the listing still ends normally.
+            if self._videodata.get(nodeName, {}).get('unentitled'):
+                Log(f'Not listing {nodeName}: not included with this account', Log.DEBUG)
+                node = {}
+            elif (nodeName in self._videodata) and ('children' in self._videodata[nodeName]):
                 for c in self._videodata[nodeName]['children']:
                     if c not in node:
                         node[c] = {}
@@ -503,6 +593,8 @@ class PrimeVideo(Singleton):
         for key in nodeKeys:
             entry = deepcopy(self._videodata[key]) if key in self._videodata else node[key]
             title = entry.get('title', nodeName)
+            if isinstance(title, str) and self._deadRow.search(title):
+                continue
             itemPathURI = f"{path if key not in 'Watchlist' else 'root'}{self._separator}{quote_plus(key.encode('utf-8'))}"
             ctxitems = []
 
@@ -514,6 +606,16 @@ class PrimeVideo(Singleton):
                         entry = deepcopy(self._videodata[childgti])
                         itemPathURI += f"{self._separator}{quote_plus(childgti.encode('utf-8'))}"
             except: pass
+
+            # Not included with this account (flagged when its detail page was parsed): it
+            # would only fail at play time with "Product not purchased". A show goes too once
+            # every season we know of is flagged.
+            if entry.get('unentitled'):
+                continue
+            kids = [self._videodata.get(c, {}) for c in entry.get('children', [])] if isinstance(entry.get('children'), list) else []
+            if kids and all(k.get('unentitled') for k in kids) and \
+                    entry.get('metadata', {}).get('videometa', {}).get('mediatype') == 'tvshow':
+                continue
 
             # Find out if item's a video leaf
             infoLabel = {'title': title}
@@ -1256,6 +1358,17 @@ class PrimeVideo(Singleton):
                         self._videodata[gti]['trailer'] = True
                         bUpdated = True
 
+            # Entitlement of the page's own title (a movie, or the season being shown):
+            # "action": {"atf": {"amzn1.dv.gti.[…]": {"messages": {"entitlementType": "Unentitled", …}}}}
+            # Channel-only titles (Crave, …) sit in mixed rows such as Continue watching and
+            # only fail at play time with prs.norights.notowned. Recorded on every parse so a
+            # cache refresh clears it again once the title becomes included.
+            unentitled = self._IsUnentitled(state, title_id)
+            if (unentitled is not None) and (title_id in self._videodata) \
+                    and (self._videodata[title_id].get('unentitled', False) != unentitled):
+                self._videodata[title_id]['unentitled'] = unentitled
+                bUpdated = True
+
             return bUpdated
 
         if ('lazyLoadURL' not in obj) and ('lazyLoadData' not in obj):
@@ -1434,6 +1547,10 @@ class PrimeVideo(Singleton):
                     vo = vo[0]
                 items = vo.get('entities', []) + vo.get('items', []) + vo.get('content', {}).get('items', [])
                 for item in items:
+                    # A tile that says it isn't included (channel subscription, buy/rent) would
+                    # only fail at play time; skip it before fetching its detail page.
+                    if self._CuesUnentitled(item.get('entitlementCues')):
+                        continue
                     tile = return_value(item, 'image', 'alternateText')
                     tile_cov = item.get('image', {})
                     if isinstance(tile, dict):

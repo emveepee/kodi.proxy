@@ -158,8 +158,8 @@ class Settings(Singleton):
                   _bool_true:
                       ['useshowfanart', 'disptvshow', 'paycont', 'logging', 'json_dump', 'json_dump_collisions', 'sub_stretch', 'log_http', 'remotectrl',
                        'remote_vol', 'multiuser', 'wl_export', 'audio_description', 'pv_episode_thumbnails', 'tld_episode_thumbnails', 'use_h265', 'enable_atmos',
-                       'profiles', 'show_pass', 'enable_uhd', 'show_recents', 'preload_seasons', 'preload_all_seasons', 'wvl1_device', 'search_history',
-                       'hide_trailers', 'export_not_aired', 'show_cats'],
+                       'profiles', 'show_pass', 'enable_uhd', 'show_recents', 'preload_seasons', 'preload_all_seasons', 'wvl1_device', 'wv_l3',
+                       'search_history', 'hide_trailers', 'export_not_aired', 'show_cats'],
                   _bool_false: ['json_dump_raw', 'ssl_verif', 'proxy_mpdalter']}
 
     def __getattr__(self, name):
@@ -172,8 +172,12 @@ class Settings(Singleton):
         elif 'Language' == name:
             # Language settings
             l = jsonRPC('Settings.GetSettingValue', param={'setting': 'locale.audiolanguage'})
-            l = xbmc.convertLanguage(l['value'], xbmc.ISO_639_1)
-            l = l if l else xbmc.getLanguage(xbmc.ISO_639_1, False)
+            l = xbmc.convertLanguage(l.get('value', '') if isinstance(l, dict) else '', xbmc.ISO_639_1)
+            if not l:
+                try:
+                    l = xbmc.getLanguage(xbmc.ISO_639_1, False)
+                except TypeError:
+                    l = xbmc.getLanguage(xbmc.ISO_639_1)
             return l if l else 'en'
         elif 'ms_mov' == name:
             ms_mov = self._gs('mediasource_movie')
@@ -186,18 +190,28 @@ class Settings(Singleton):
         elif 'OfferGroup' == name:
             return '' if self.paycont else '&OfferGroups=B0043YVHMY'
         elif 'subtitleStretchFactor' == name:
-            return [24 / 23.976, 23.976 / 24, 25 / 23.976, 23.976 / 25, 25.0 / 24.0, 24.0 / 25.0][int(self._gs('sub_stretch_factor'))]
+            return [24 / 23.976, 23.976 / 24, 25 / 23.976, 23.976 / 25, 25.0 / 24.0, 24.0 / 25.0][int('0' + self._gs('sub_stretch_factor'))]
         elif 'pagination' == name:
             return {'all': self._gs('paginate_everything') == 'true',
                     'watchlist': self._gs('paginate_watchlist') == 'true',
                     'collections': self._gs('paginate_collections') == 'true',
                     'search': self._gs('paginate_search') == 'true'}
         elif 'catalogCacheExpiry' == name:
-            return [3600, 21600, 43200, 86400, 259200, 604800, 1296000, 2592000][int(self._gs('catalog_cache_expiry'))]
+            return [3600, 21600, 43200, 86400, 259200, 604800, 1296000, 2592000][int('0' + self._gs('catalog_cache_expiry'))]
         elif 'proxyaddress' == name:
             return getConfig('proxyaddress')
-        elif 'wvl1_device' == name and getConfig('autoWV', 0) == 0:
-            return detectWidevine()
+        elif 'wvl1_device' == name:
+            # This flag picks the AUTH ROUTE, and the route decides what the licence keys
+            # may be used for. Measured, same title, same CDM binary:
+            #   cookie/web route  - audio decrypts in the clear, so a server-side decrypt
+            #                       (dasher) can mux sound
+            #   token/android route - every Decrypt answers kNoKey, keys usable only inside
+            #                       the CDM's own decoder, so audio cannot be produced
+            # The L1 client decrypts for itself and wants the Android route and HD; a client
+            # whose stream is decrypted server-side wants the web route. Hence the probe.
+            if getConfig('autoWV', 0) == 0:
+                return detectWidevine()
+            return client_widevine_l1()
         elif 'paycol' == name:
             paycol = self._gs('paycol')
             return paycol if paycol else 'FFE95E01'
@@ -240,6 +254,9 @@ def jsonRPC(method, props='', param=None):
     if 'error' in res.keys():
         Log(res['error'])
         return res['error']
+
+    if 'result' not in res:
+        return {}
 
     result = res['result']
     return res['result'].get(props, res['result']) if type(result) == dict else result
@@ -378,6 +395,48 @@ def parseHTML(br):
     soup = br.get_current_page()
     response = soup.__unicode__()
     return response, soup
+
+
+def client_plays_for_itself():
+    """Whether the client should decrypt this stream itself, or dasher should do it.
+
+    Being able to decrypt is not the same as being able to play, so the Widevine level alone
+    cannot answer this:
+
+      L1            a certified CDM - decrypts itself, and has earned HD
+      L3 + native   a software CDM in a native player - decrypts itself, at SD
+      L3 + shaka    a browser. Its CDM is fine; its parser is not. Amazon's legacy manifest
+                    for a feature-length title is 40MB of enumerated SegmentList, which a
+                    native parser reads without noticing and a JavaScript one cannot get
+                    through - measured at 2.7 minutes and 96MB with no picture. Let dasher
+                    decrypt and hand it clear HLS instead.
+      NONE          no CDM at all, so there is nothing to decide.
+    """
+    import os
+    level = (os.environ.get('KODI_PROXY_WIDEVINE') or '').strip().upper()
+    engine = (os.environ.get('KODI_PROXY_PLAYER') or '').strip().lower()
+    if level == 'NONE':
+        return False
+    if level == 'L1':
+        return True
+    return engine not in ('shaka', 'hlsjs', 'dashjs', '')
+
+
+def client_widevine_l1():
+    """Whether whoever is about to PLAY can do hardware Widevine, asked fresh each time.
+
+    detectWidevine() caches its answer in autoWV and writes the setting, which is right for
+    a Kodi that only ever serves itself. Headless, one answer cannot describe two clients:
+    the same server serves a certified box that decrypts for itself and a desktop whose
+    stream is decrypted server-side by a software CDM. This asks without the side effects.
+    """
+    try:
+        import xbmcdrm
+        session = xbmcdrm.CryptoSession('edef8ba9-79d6-4ace-a3c8-27dcd51d21ed',
+                                        'AES/CBC/NoPadding', 'HmacSHA256')
+        return session.GetPropertyString('securityLevel').upper() == 'L1'
+    except Exception:
+        return False
 
 
 def detectWidevine():

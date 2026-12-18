@@ -14,7 +14,7 @@ from urllib3.util.retry import Retry
 
 import xbmcgui
 
-from .common import Globals, Settings, sleep, MechanizeLogin, get_key, findKey
+from .common import Globals, Settings, sleep, MechanizeLogin, get_key, findKey, client_widevine_l1
 from .logging import Log, WriteLog, LogJSON
 from .l10n import getString
 from .configs import getConfig, writeConfig
@@ -83,7 +83,7 @@ def _get_session(retry=True):
     retries = Retry(
         total=6 if retry else 0,
         backoff_factor=0.5,
-        status_forcelist=[500, 502, 503, 504, 408, 429],
+        status_forcelist=[500, 502, 503, 504, 408],
         raise_on_status=False
     )
     adapter = HTTPAdapter(pool_connections=20, pool_maxsize=20, max_retries=retries)
@@ -138,7 +138,8 @@ def getURL(url, useCookie=False, silent=False, headers=None, rjson=True, check=F
         session.headers.update(headers)
         getURL.headers = session.headers
         starttime = timer()
-        r = session.request(method, url, data=postdata, verify=_s.ssl_verif, stream=True, allow_redirects=allow_redirects)
+
+        r = session.request(method, url, data=postdata, verify=True, stream=False, allow_redirects=allow_redirects, timeout=10)
         getURL.lastResponseCode = r.status_code  # Set last response code
         response = 'OK' if 400 > r.status_code >= 200 else ''
         if not check:
@@ -202,7 +203,12 @@ def getURLData(mode, asin, retformat='json', devicetypeid=_g.dtid_web, version=2
         if _s.wvl1_device:
             url += '&deviceVideoCodecOverride=H264' + (',H265' if _s.use_h265 else '')
             url += '&deviceHdrFormatsOverride=' + supported_hdr()
-            url += '&deviceVideoQualityOverride=' + ('UHD' if _s.enable_uhd else 'HD')
+        # Always state the quality, on the cookie/web route as well. Left unsaid, Amazon
+        # licences the highest rendition and then refuses a software CDM outright:
+        # PRS.Dependency.DRM.Widevine.HdContentNotAllowed, downstreamReason=
+        # downgrade_video_definition_to_sd. The manifest and the licence are built by this
+        # same function, so saying it keeps the keys on the renditions the MPD offers.
+        url += '&deviceVideoQualityOverride=' + video_quality()
 
     if retURL:
         return url
@@ -219,6 +225,19 @@ def getURLData(mode, asin, retformat='json', devicetypeid=_g.dtid_web, version=2
         else:
             return True, data
     return False, 'HTTP Error'
+
+
+def video_quality():
+    # An L3 CDM is refused HD by Amazon (PRS.Dependency.DRM.Widevine.HdContentNotAllowed,
+    # downstreamReason=downgrade_video_definition_to_sd). Both the manifest and the license
+    # request go through here, so they stay on the same rendition and the license keys match
+    # the representations the MPD offers.
+    # wv_l3 forces SD by hand; otherwise the client's own level decides, so one server can
+    # serve HD to an L1 client and SD to a software CDM without a setting being changed
+    # between them.
+    if _s.wv_l3 or not client_widevine_l1():
+        return 'SD'
+    return 'UHD' if _s.enable_uhd else 'HD'
 
 
 def supported_hdr():
@@ -489,8 +508,10 @@ def GrabJSON(url, postData=None):
     if hasattr(GrabJSON, 'runs') and GrabJSON.runs:
         while GrabJSON.runs:
             sleep(1)
-    j = do(url, postData)
-    GrabJSON.runs = False
+    try:
+        j = do(url, postData)
+    finally:
+        GrabJSON.runs = False
     LogJSON(j, url)
     return j
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 import os.path
+import json as _json
 
 import xbmc, xbmcvfs
 
@@ -13,6 +14,17 @@ from .l10n import getString
 
 _g = Globals()
 _s = Settings()
+
+# Re-apply settings that proxy.py strips from settings.json on every run.
+# kodi_proxy_settings.json is never written by proxy.py so it stays intact.
+_proxy_cfg = os.path.join(_g.DATA_PATH, 'kodi_proxy_settings.json')
+if os.path.exists(_proxy_cfg):
+    try:
+        with open(_proxy_cfg) as _pf:
+            for _pk, _pv in _json.load(_pf).items():
+                _g.addon.setSetting(_pk, str(_pv))
+    except Exception:
+        pass
 
 
 def EntryPoint(argv):

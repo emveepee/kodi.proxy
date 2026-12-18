@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 from sys import argv
+from urllib.parse import urlsplit
 
-from resources.lib.service import SettingsMonitor
-from resources.lib.startup import EntryPoint
-
-if __name__ == '__main__':
+if urlsplit(argv[0]).path == '/login':
+    from amazon_login import login
+    login()
+else:
+    from resources.lib.startup import EntryPoint
     EntryPoint(argv)
-    SettingsMonitor().start()

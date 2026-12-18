@@ -4,6 +4,7 @@
 import base64
 import os
 import re
+import sys
 import pickle
 import shlex
 import json
@@ -17,7 +18,7 @@ from urllib.parse import quote_plus, urlencode
 import xbmc, xbmcgui, xbmcvfs, xbmcplugin
 from inputstreamhelper import Helper
 
-from .common import Globals, Settings, jsonRPC, sleep, MechanizeLogin, findKey, return_item, get_key
+from .common import Globals, Settings, jsonRPC, sleep, MechanizeLogin, findKey, return_item, get_key, client_widevine_l1, client_plays_for_itself
 from .logging import Log
 from .configs import getConfig
 from .network import getURL, getURLData, getATVData, GrabJSON
@@ -418,6 +419,8 @@ def PlayVideo(name, asin, adultstr, streamtype, forcefb=0):
             return False
 
         licURL = getURLData('catalog/GetPlaybackResources', asin, devicetypeid=dtid, opt=req_param, extra=True, vMT=vMT, dRes='Widevine2License', retURL=True)
+        if dtid == _g.dtid_web:
+            licURL = licURL.replace('&supportedDRMKeyScheme=DUAL_KEY', '')
         skip = timecodes.get('skipElements')
         Log(f'Skip Items: {skip}', Log.DEBUG)
 
@@ -455,8 +458,44 @@ def PlayVideo(name, asin, adultstr, streamtype, forcefb=0):
         listitem.setContentLookup(False)
 
         if list(map(int, is_version.split('.'))) < [22, 1, 5]:
+            import socket as _sock, subprocess as _sp, tempfile as _tmp
+            _lic_headers = dict(req_headers)
+            _lic_headers.update(_g.headers_android)
+            # The licence proxy logs beside the addon's own debug log, in addon_data,
+            # not inside the addon folder: an addon folder is replaced wholesale on
+            # reinstall, and in a checkout it is tracked ground.
+            if not os.path.exists(_g.LOG_PATH):
+                os.makedirs(_g.LOG_PATH, exist_ok=True)
+            _log_path = os.path.join(_g.LOG_PATH, 'drm_proxy.log')
+            _cfg = {'license_url': licURL, 'req_headers': _lic_headers, 'log_path': _log_path}
+            _cfg_path = os.path.join(_tmp.gettempdir(), 'amazon_drm_cfg.json')
+            with open(_cfg_path, 'w') as _f:
+                json.dump(_cfg, _f)
+            _s2 = _sock.socket()
+            _s2.bind(('', 0))
+            _drm_port = _s2.getsockname()[1]
+            _s2.close()
+            # detect LAN IP so the Android client can reach this proxy
+            _sd = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+            try:
+                _sd.connect(('8.8.8.8', 80))
+                _lan_ip = _sd.getsockname()[0]
+            finally:
+                _sd.close()
+            _proxy_script = os.path.join(_g.PLUGIN_PATH, 'resources', 'lib', 'drm_proxy.py')
+            _sp.Popen([sys.executable, _proxy_script, str(_drm_port), _cfg_path],
+                      stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+            time.sleep(0.8)
+            _license_key = f'http://{_lan_ip}:{_drm_port}/license'
+            with open(_log_path, 'a') as _lf:
+                _lf.write(f'[{time.strftime("%H:%M:%S")}] playback lan_ip={_lan_ip} port={_drm_port} license_key={_license_key}\n')
             listitem.setProperty(f'{_g.is_addon}.license_type', 'com.widevine.alpha')
-            listitem.setProperty(f'{_g.is_addon}.license_key', licURL + req_param)
+            listitem.setProperty(f'{_g.is_addon}.license_key', _license_key)
+            # Let dasher decrypt for any client that cannot play this itself - see
+            # client_plays_for_itself() for what "cannot" covers, which is more than the
+            # Widevine level alone can say.
+            if not client_plays_for_itself():
+                listitem.setProperty('nextpvr.server_decrypt', 'true')
         else:
             drm_cfg = {'com.widevine.alpha':
                            {'force_single_session': True,

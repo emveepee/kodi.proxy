@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import os
+import time
 from inspect import currentframe, getframeinfo
 from os.path import join as OSPJoin, basename as opb
 
@@ -9,6 +11,25 @@ from .common import Globals, Settings
 _g = Globals()
 _s = Settings()
 
+_LEVEL_NAMES = {xbmc.LOGDEBUG: 'DEBUG', xbmc.LOGINFO: 'INFO', xbmc.LOGWARNING: 'WARNING',
+                xbmc.LOGERROR: 'ERROR', xbmc.LOGFATAL: 'FATAL'}
+
+
+def _fileLog(msg, level):
+    """ Mirror the message to a file.
+
+    xbmc.log is a no-op outside Kodi, so without this every Log() call in the
+    addon is discarded and addon-side failures leave no trace at all. Browses
+    run as concurrent processes, so open/append/close per line and tag each
+    with a pid to keep interleaved writes readable.
+    """
+    try:
+        with open(OSPJoin(_g.LOG_PATH, 'avod_debug.log'), 'a', encoding='utf-8') as f:
+            f.write('[{}] [{}] {} {}\n'.format(time.strftime('%H:%M:%S'), os.getpid(),
+                                               _LEVEL_NAMES.get(level, level), msg))
+    except Exception:
+        pass  # logging must never be the thing that breaks a browse
+
 
 def Log(msg, level=xbmc.LOGINFO):
     if level == xbmc.LOGDEBUG and _s.logging:
@@ -16,6 +37,8 @@ def Log(msg, level=xbmc.LOGINFO):
     fi = getframeinfo(currentframe().f_back)
     msg = f"[{_g.__plugin__}]{('' if not _s.logging else f' {opb(fi.filename)}:{fi.lineno}')} {msg}"
     xbmc.log(msg, level)
+    if _s.logging:
+        _fileLog(msg, level)
 
 
 Log.DEBUG = xbmc.LOGDEBUG

@@ -267,7 +267,7 @@
 				</setting>
 				<setting id="is_settings" type="action" label="30013" help="">
 					<level>0</level>
-					<data>RunPlugin(plugin://plugin.video.amazon-test/?mode=openSettings&url=is)</data>
+					<data>RunPlugin(plugin://plugin.video.amazon-test/?mode=openSettings&amp;url=is)</data>
 					<constraints>
 						<allowempty>true</allowempty>
 					</constraints>
@@ -484,7 +484,7 @@
 			<group id="2" label="30033">
 				<setting id="audio_langs" type="action" label="30285" help="">
 					<level>0</level>
-					<data>RunPlugin(plugin://plugin.video.amazon-test/?mode=langSettings&url=audio_langs)</data>
+					<data>RunPlugin(plugin://plugin.video.amazon-test/?mode=langSettings&amp;url=audio_langs)</data>
 					<constraints>
 						<allowempty>true</allowempty>
 					</constraints>
@@ -504,7 +504,7 @@
 			<group id="3" label="30034">
 				<setting id="sub_langs" type="action" label="30286" help="">
 					<level>0</level>
-					<data>RunPlugin(plugin://plugin.video.amazon-test/?mode=langSettings&url=sub_langs)</data>
+					<data>RunPlugin(plugin://plugin.video.amazon-test/?mode=langSettings&amp;url=sub_langs)</data>
 					<constraints>
 						<allowempty>true</allowempty>
 					</constraints>

@@ -1,6 +1,9 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-import pyxbmct
+try:
+    import pyxbmct
+except ImportError:
+    pyxbmct = None
 import xbmcgui
 
 from .common import Globals
@@ -44,7 +47,7 @@ class AgeRestrictions:
             _AgeSettings(getString(30018).split('…')[0]).doModal()
 
 
-class _AgeSettings(pyxbmct.AddonDialogWindow):
+class _AgeSettings(object):
     def __init__(self, title=''):
         self._g = Globals()
         super(_AgeSettings, self).__init__(title)
