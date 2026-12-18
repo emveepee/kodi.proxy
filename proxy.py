@@ -12,6 +12,7 @@ import re
 import zipfile
 import configparser
 import hashlib
+import getpass
 from multiprocessing.pool import ThreadPool
 import threading
 import ssl
@@ -552,6 +553,37 @@ xbmcvfs.translatePath = xbmc.translatePath = translatePath
 
 ## xbmcaddon ##
 
+_warned_unreadable = set()
+
+
+def _read_settings_json(path, attempts=5):
+    """Read a settings.json, waiting out another proxy process that is writing it.
+
+    Returns (data, why, error, tries). why is None on success, 'parse' if the file was
+    read but is not JSON, 'open' if it could never be opened.
+
+    _save_settings writes with a temp file and os.replace, so concurrent readers never
+    see half a file - but on Windows the replace briefly makes the name unopenable, and
+    a reader landing in that window gets EACCES. A client running several listings at
+    once hits it, and the addon then silently ran on its defaults. Retry: the window is
+    sub-millisecond, so a few short waits cover it, and a real permission problem costs
+    only half a second before it is reported as what it is.
+    """
+    err = None
+    for attempt in range(1, attempts + 1):
+        try:
+            with open(path, 'rb') as f:
+                return json.load(f), None, None, attempt
+        except ValueError as e:
+            # json.JSONDecodeError subclasses ValueError: the file opened, so retrying
+            # would only read the same bad bytes again
+            return None, 'parse', e, attempt
+        except OSError as e:
+            err = e
+            if attempt < attempts:
+                time.sleep(0.05 * attempt)
+    return None, 'open', err, attempts
+
 def Addon_init(self, id=None):
     if not id:
         id = urlsplit(sys.argv[0]).netloc
@@ -580,6 +612,7 @@ def Addon_init(self, id=None):
         'use_ia_hls_live': 'false',
         'use_ia_hls_vod': 'false',
         'verify_ssl': 'false',
+        'bbc_id_autologin': 'true', #off, iplayerwww asks "sign in now?" and a headless run says No
         '_proxy_path': '', #start with: proxy.py "plugin://script.module.slyguy" service
     }
 
@@ -621,13 +654,40 @@ def Addon_init(self, id=None):
         except:
             log("WARNING: Failed to parse PO File: {}".format(po_path))
 
+    # Set before the read: _save_settings refuses to touch a file it could not parse.
+    self._unreadable = None
+
     if os.path.exists(settings_json_path):
-        try:
-            with open(settings_json_path, 'rb') as f:
-                self._settings.update(_as_settings_strings(json.load(f)))
-        except Exception as e:
+        data, why, err, tries = _read_settings_json(settings_json_path)
+        if why is None:
+            self._settings.update(_as_settings_strings(data))
+            if tries > 1 and settings_json_path not in _warned_unreadable:
+                # worth saying: it means another proxy process was mid-write, and silence
+                # here is what made the failure below look like a corrupt file
+                _warned_unreadable.add(settings_json_path)
+                _print('NOTE: {} was locked by another process; read it on try {}.'.format(
+                    settings_json_path, tries))
+        else:
+            # A file we could not read is a file _save_settings must not write over: the
+            # only thing we could save is a set of defaults, and one stray character used
+            # to cost the lot - credentials typed in by hand vanished and nothing said why.
             # never print to stdout: in JSON mode stdout is the response the client parses
-            log("WARNING: Failed to load {}: {}".format(settings_json_path, e))
+            self._unreadable = str(err)
+            # once per file, not once per Addon() - a single run builds several
+            if settings_json_path not in _warned_unreadable:
+                _warned_unreadable.add(settings_json_path)
+                if why == 'parse':
+                    _print('WARNING: {} is not valid JSON ({}).'.format(settings_json_path, err))
+                    _print('         Keeping the file as it is and running on {}\'s defaults,'.format(id))
+                    _print('         so nothing in it is lost. Fix that line, or let the proxy')
+                    _print('         write it for you: {} settings {} key=value'.format(cmd, id))
+                else:
+                    # nothing in the file is wrong, so do not send anyone to go and edit it
+                    _print('WARNING: {} could not be opened after {} tries ({}).'.format(
+                        settings_json_path, tries, err))
+                    _print('         Running on {}\'s defaults for this call only. The file is'.format(id))
+                    _print('         unchanged and is not written over. If this repeats, check that')
+                    _print('         the account running the proxy can read it.')
 
     _save_settings(self)
 
@@ -662,6 +722,13 @@ def _as_settings_strings(values):
     return out
 
 def _save_settings(addon):
+    # A file we could not read is a file we must not write: what is in it was put there on
+    # purpose, and the only thing we could save over it is a set of defaults. Addon_init has
+    # already said so on stderr; `proxy.py settings <addon> key=value` is the way out.
+    if getattr(addon, '_unreadable', None):
+        log('not saving over unreadable settings.json for {}'.format(addon._info['id']))
+        return
+
     # atomic write (unique temp file + os.replace) so concurrent proxy processes, eg a client running
     # several listings at once, never read a half-written settings.json
     if not os.path.exists(addon._info['profile']):
@@ -930,6 +997,61 @@ xbmcgui.Window.getProperty = Window_getProperty
 xbmcgui.Window.setProperty = Window_setProperty
 xbmcgui.Window.clearProperty = Window_clearProperty
 xbmcgui.Window.save = Window_save
+
+def edit_settings(addon_id, pairs):
+    """Read or write an addon's settings.json the way Kodi's settings dialog would.
+
+    Kodi has a dialog for this; headless, the file was the only interface, and JSON is a poor
+    one to type into - a password holding a backslash or a quote is a parse error, and the
+    whole file was lost to it. Here the values arrive as arguments and json.dump does the
+    escaping, so there is nothing to get wrong:
+
+        proxy.py settings plugin.video.iplayerwww
+        proxy.py settings plugin.video.iplayerwww bbc_id_enabled=true bbc_id_username=you@x.com
+        proxy.py settings plugin.video.iplayerwww bbc_id_password=-     (prompts, no echo)
+    """
+    if not addon_id:
+        raise ProxyException('usage: {} settings <addon_id> [key=value ...]'.format(cmd))
+
+    if not os.path.isdir(os.path.join(addons_dir, addon_id)):
+        raise ProxyException('{} is not installed'.format(addon_id))
+
+    values = []
+    for pair in pairs:
+        key, sep, value = pair.partition('=')
+        key = key.strip()
+        if not sep or not key:
+            raise ProxyException('expected key=value, got "{}"'.format(pair))
+        if value == '-':
+            value = getpass.getpass('{}: '.format(key))
+        values.append((key, value))
+
+    addon = xbmcaddon.Addon(addon_id)
+    path = os.path.join(addon._info['profile'], 'settings.json')
+
+    if values and addon._unreadable:
+        # Asked to write, with a file we refused to read. Keep it, under a name that says
+        # what it is, and start the new one from this addon's defaults plus what was asked.
+        bad = path + '.bad'
+        os.replace(path, bad)
+        _print('{} would not parse; kept as {}'.format(os.path.basename(path), os.path.basename(bad)))
+        addon._unreadable = None
+        _save_settings(addon)
+
+    declared = set(addon._settings)
+    for key, value in values:
+        if key in getattr(addon, '_stored', {}):
+            _print('NOTE: {} is forced for this run by KODI_PROXY_SETTINGS; not written'.format(key))
+            continue
+        if key not in declared:
+            _print('NOTE: {} is not a setting {} declares - writing it anyway'.format(key, addon_id))
+        addon.setSetting(key, value)
+
+    if values:
+        _print('wrote {}'.format(path))
+
+    return {k: v for k, v in sorted(addon._settings.items())}
+
 
 def fetch_art(url, addon_id=None):
     """Download one art image and print the local file path it was cached to.
@@ -1376,6 +1498,18 @@ if __name__ == "__main__":
             pass
         try:
             fetch_art(get_argv(2, ''), get_argv(3, '') or None)
+        except ProxyException as e:
+            _print(str(e))
+            sys.exit(1)
+    elif get_argv(1, '') == 'settings':
+        # read or write one addon's settings.json without hand-editing JSON
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except AttributeError:
+            pass
+        try:
+            print(json.dumps(edit_settings(get_argv(2, ''), sys.argv[3:]),
+                             ensure_ascii=False, indent=4))
         except ProxyException as e:
             _print(str(e))
             sys.exit(1)
