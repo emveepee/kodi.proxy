@@ -1,0 +1,56 @@
+# Builds the release zips and attaches them to the GitHub release for a tag, so a
+# user can download one addon instead of the whole repository.
+#
+#   git tag v1.0.0 && git push origin v1.0.0
+#
+# Run it by hand from the Actions tab to check a build without tagging: the zips
+# come back as a downloadable artifact instead of a release.
+
+name: Release zips
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write        # needed to create the release and upload to it
+
+jobs:
+  zips:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # make_zips.py versions the proxy with `git describe --tags`, which sees
+          # nothing under the default shallow checkout
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Build the zips
+        run: python tools/make_zips.py
+
+      - name: Show what was built
+        run: ls -l dist/
+
+      - name: Attach them to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # create the release on the first run for this tag, then upload into it on
+          # any re-run, so a rebuilt zip replaces the old asset rather than failing
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes dist/*.zip \
+            || gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
+
+      - name: Keep them as an artifact when run by hand
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kodi.proxy-zips
+          path: dist/*.zip
