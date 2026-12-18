@@ -4,6 +4,23 @@ One file per addon, named for its addon id. Each says where the addon came from,
 needs installed alongside it, whether it needs an account, and exactly which settings to
 write for that account.
 
+| Addon | Service | Account |
+|---|---|---|
+| [plugin.video.amazon-test](plugin.video.amazon-test.md) | Amazon Prime Video | yes |
+| [plugin.video.cbc](plugin.video.cbc.md) | CBC Gem | yes |
+| [plugin.video.citytv](plugin.video.citytv.md) | Citytv+ | TV provider |
+| [plugin.video.cnn](plugin.video.cnn.md) | CNN, CNN International, HLN | TV provider |
+| [plugin.video.ctv](plugin.video.ctv.md) | CTV | Bell Media |
+| [plugin.video.iplayerwww](plugin.video.iplayerwww.md) | BBC iPlayer | optional |
+| [plugin.video.netflix](plugin.video.netflix.md) | Netflix | yes |
+| [plugin.video.rogers](plugin.video.rogers.md) | Rogers Xfinity Stream | token |
+| [plugin.video.stacktv](plugin.video.stacktv.md) | STACKTV (Corus) | TV provider |
+| [SlyGuy's addons](slyguy.md) | Disney+, Paramount+, many more | yes, per service |
+
+[SlyGuy's addons](slyguy.md) are **not** in this repository - they carry no licence and he
+asks for them to be installed from his own repository. That page explains how, and how to
+make them work here.
+
 **No credentials are in this repository, and none may be committed to it.** Nothing here
 contains a username, password, cookie or token - only the names of the settings you fill in
 yourself, on your own machine.
