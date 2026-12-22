@@ -12,7 +12,11 @@ Live channels over the Comcast X1 catalogue API.
 
 ## Needs installed alongside it
 
-Nothing. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
+```
+pip install requests
+```
+
+No other addon. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
 
 This one declares no inputstreamhelper - it does not resolve through
 inputstream.adaptive.

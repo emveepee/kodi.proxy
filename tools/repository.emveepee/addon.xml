@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="repository.emveepee" name="emveepee Repository" version="1.0.0" provider-name="emveepee">
+  <extension point="xbmc.addon.repository" name="emveepee Repository">
+    <dir>
+      <info compressed="false">https://raw.githubusercontent.com/emveepee/kodi.proxy/master/repo/addons.xml</info>
+      <checksum>https://raw.githubusercontent.com/emveepee/kodi.proxy/master/repo/addons.xml.md5</checksum>
+      <datadir zip="true">https://raw.githubusercontent.com/emveepee/kodi.proxy/master/repo/</datadir>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <platform>all</platform>
+    <summary lang="en_GB">Video addons that run under kodi.proxy</summary>
+    <description lang="en_GB">The addons from github.com/emveepee/kodi.proxy, for NextPVR's Watch feature.</description>
+    <website>https://github.com/emveepee/kodi.proxy</website>
+    <source>https://github.com/emveepee/kodi.proxy</source>
+  </extension>
+</addon>

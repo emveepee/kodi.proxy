@@ -12,7 +12,11 @@ Live Citytv, OMNI and whichever specialty channels your TV provider includes (HG
 
 ## Needs installed alongside it
 
-Nothing. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
+```
+pip install requests
+```
+
+No other addon. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
 
 ## Signing in
 
