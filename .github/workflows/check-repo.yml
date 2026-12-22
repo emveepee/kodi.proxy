@@ -1,0 +1,32 @@
+name: Check repo folder
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+
+      - name: Rebuild repo/ and compare it with what was committed
+        run: |
+          python tools/make_repo.py
+          if [ -n "$(git status --porcelain --untracked-files=all -- repo)" ]; then
+            git status --short --untracked-files=all -- repo
+            echo "::error::repo/ is out of date. Run python tools/make_repo.py and commit repo/."
+            exit 1
+          fi
+          echo "repo/ is up to date"

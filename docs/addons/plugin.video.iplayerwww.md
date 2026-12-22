@@ -25,11 +25,12 @@ pip install requests pytz
 raises and the rest of the addon is unaffected. `tzlocal` is declared by the addon but never
 imported, so nothing needs it.
 
-The icons are the one visible loss. The addon points at
-`resource://resource.images.iplayerwww/media/...`, and that resource addon is 106 files of
-pure artwork, which is not shipped here - so channel icons resolve to nothing. Listings and
-playback are unaffected. Install the real `resource.images.iplayerwww` from the Kodi
-repository if you want them.
+The menu and channel icons are in a separate addon, `resource.images.iplayerwww`, which
+NextPVR downloads from its author when it installs this one. `kodi.proxy.zip` has only an
+empty stand-in for it. If you install by hand, download
+[the icons](https://github.com/CaptainTK/resource.images.iplayerwww/archive/4d3150a9943326bc1a3e284356bd3e0ea159b14a.zip)
+and copy the contents of the folder inside that zip into
+`addons/resource.images.iplayerwww/`. Listings and playback work without them.
 
 ## Signing in (optional)
 

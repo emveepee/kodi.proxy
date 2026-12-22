@@ -12,7 +12,11 @@ Live CBC television and radio, plus the Gem catalogue.
 
 ## Needs installed alongside it
 
-Nothing. Upstream requires `beautifulsoup4` and `unidecode`; the local changes removed the
+```
+pip install requests
+```
+
+No other addon. Upstream requires `beautifulsoup4` and `unidecode`; the local changes removed the
 code paths that used them, so neither is needed here.
 
 ## Signing in

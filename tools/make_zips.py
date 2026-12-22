@@ -24,7 +24,8 @@ DIST = os.path.join(ROOT, 'dist')
 
 # The proxy itself. Everything else in the tree is an addon, a doc or a tool.
 CORE = ['proxy.py', 'proxy', 'server.py', 'channels.py', 'config.ini',
-        'iptv_merge.m3u8.sh', 'tv_grab_iptv_merge', 'tvh.sh', 'README.md', 'lib', 'docker']
+        'iptv_merge.m3u8.sh', 'tv_grab_iptv_merge', 'tvh.sh', 'README.md', 'lib', 'docker',
+        'tools/patch_slyguy.py']
 
 # Addon-shaped parts of the proxy, not addons anyone chose to install. Every video
 # addon here declares some of them in its <requires>, and load_dependencies refuses
@@ -44,7 +45,7 @@ SKIP_DIRS = {'__pycache__', '.git', '.github', '.vs', '.vscode', '.claude',
 
 # Names that mean account data, wherever they turn up.
 SKIP_NAMES = {'credentials.json', 'accounts.lst', 'msl_data.json', 'device_esn.txt',
-              'settings.db', 'settings.json', 'settings.xml', 'nfauthentication.key'}
+              'settings.db', 'settings.json', 'nfauthentication.key'}
 
 SKIP_EXT = {'.pyc', '.pyo', '.log', '.ts', '.orig', '.rej', '.pfx'}
 

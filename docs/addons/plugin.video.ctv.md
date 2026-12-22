@@ -13,7 +13,11 @@ what is on now, plus shows and movies.
 
 ## Needs installed alongside it
 
-Nothing. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
+```
+pip install requests
+```
+
+No other addon. Every `script.module.*` this addon requires ships inside `kodi.proxy.zip`.
 
 ## Signing in
 
