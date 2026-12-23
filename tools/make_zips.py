@@ -49,11 +49,13 @@ SKIP_NAMES = {'credentials.json', 'accounts.lst', 'msl_data.json', 'device_esn.t
 
 SKIP_EXT = {'.pyc', '.pyo', '.log', '.ts', '.orig', '.rej', '.pfx'}
 
-# Artwork. Nothing here needs it: the proxy hands artwork URLs to its client and
-# caches them at runtime, and a client draws its own. Icons and fanart are the
-# bulk of most addon zips, so they are left out of the repository entirely - not
-# merely out of the archives - and an addon installs and runs without them.
+# Artwork. It is the bulk of most addon zips, so it is left out, except for the one
+# icon each addon.xml names: clients show that in their list of installed addons.
 ART_EXT = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg', '.ico'}
+
+
+def is_art(name):
+    return os.path.splitext(name.lower())[1] in ART_EXT
 
 
 def suspicious(name):
@@ -68,21 +70,31 @@ def suspicious(name):
     return ext in SKIP_EXT or ext in ART_EXT
 
 
+def declared_icon(base):
+    try:
+        icon = ET.parse(os.path.join(base, 'addon.xml')).getroot().findtext('.//assets/icon')
+    except Exception:
+        return None
+    return os.path.normpath(icon.strip()) if icon and icon.strip() else None
+
+
 def walk(base):
     """Every file under base worth shipping, as (absolute, relative-to-base)."""
+    icon = declared_icon(base)
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         for fn in filenames:
-            if suspicious(fn):
-                continue
             full = os.path.join(dirpath, fn)
-            yield full, os.path.relpath(full, base)
+            rel = os.path.relpath(full, base)
+            if suspicious(fn) and not (rel == icon and is_art(fn)):
+                continue
+            yield full, rel
 
 
 def write_zip(path, members):
     os.makedirs(DIST, exist_ok=True)
     for _, arc in members:
-        if suspicious(os.path.basename(arc)):
+        if suspicious(os.path.basename(arc)) and not is_art(arc):
             raise SystemExit('refusing to write %s: %s looks like account data' % (path, arc))
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         for full, arc in members:
